@@ -1,6 +1,6 @@
 # Wheel Of Who? Technical Plan
 
-Status: milestone 1 (core rules and tests, `src/core/`) is built and tested. Milestones 2-8 are still to do. Decisions come from `docs/design-decisions.md`.
+Status: milestones 1 (core rules, `src/core/`) and 2 (Durable Object adapter and Worker) are built and tested. Milestones 3-8 are still to do. Decisions come from `docs/design-decisions.md`.
 
 Note: this plan was drafted in a sandbox without network access. Where it mentions limits of that sandbox, they do not apply when building on a normal machine (see sections 2, 10, 16 and 18).
 
@@ -22,7 +22,7 @@ A wheel-of-names clone for ~50 people in one room.
  Host console ──────┘                         (router, auth)        SQLite storage + alarms
 ```
 
-- **Worker** (`worker.js`): routing, link-secret checks, serves static files (Workers Static Assets), forwards each request to the right Event Durable Object. It holds no state.
+- **Worker** (`worker.js`): routing, `/new` (gated by `CREATE_KEY`), serves static files (Workers Static Assets), forwards each request to the right Event Durable Object. It holds no state. The secret-link checks run inside the Durable Object, because the link epoch lives there (see section 20).
 - **Durable Object, one per event** (`event-do.js`): the single source of truth. A single-threaded object means there are no race conditions on "is this ID taken?", "is the list locked?", or "who is the winner?". It uses the **WebSocket Hibernation API** (`ctx.acceptWebSocket`), so idle sockets cost no duration.
 - **Storage:** the DO's built-in SQLite. Free plan supports only SQLite-backed DOs, which is what we want.
 - **Pure core** (`core/*.js`): all rules (state machine, RNG, labels, hash chain, validation) are plain JS with no Cloudflare imports. The DO is a thin adapter. This lets the rules be unit-tested in plain Node. The core is fully synchronous, including SHA-256 (a small pure-JS implementation checked against NIST vectors and `node:crypto`), so the adapter can read state, apply a transition and write the result with no `await` in between and no other request can interleave. Transitions never mutate their input: each returns `{ ok, state, events }` or `{ ok: false, error }`, and the adapter persists the new state and appends the events to the hash chain in one step.
@@ -38,7 +38,7 @@ A wheel-of-names clone for ~50 people in one room.
 | `/j/<eventId>?t=<qrToken>` | Everyone, via QR | Valid only while the token is fresh. |
 
 - `hostToken = HMAC-SHA256(MASTER_SECRET, eventId + ":host:" + epoch)`, base64url. The same construction is used for `screenToken`. Nothing is stored, and tokens are compared in constant time.
-- The host link is exchanged on first load for an HttpOnly, SameSite=Strict cookie, then stripped from the address bar with `history.replaceState`. This keeps it out of screenshots and browser history.
+- The host link is exchanged on first load for an HttpOnly, SameSite=Strict cookie, and the server answers with a 302 to the token-free URL (`/h/<id>`), so the token is gone from the address bar, screenshots and history. The page shells at `/h/<id>`, `/s/<id>` and `/j/<id>` carry no secrets and need no cookie; data and actions are behind the cookie on `/api`. (A Strict cookie is not sent on the redirect that follows a cross-site navigation, which is why the shell does not require it.)
 - "Rotate host link" in the console bumps `epoch`, which invalidates the old link. This covers the case where the volunteer forwards it by mistake.
 - Secrets to set once: `MASTER_SECRET`, `CREATE_KEY`.
 
@@ -158,6 +158,7 @@ pick index i via rejection sampling:
 | DO requests | 100,000/day | ~300-1,000 |
 | DO duration | 13,000 GB-s/day | ~900 GB-s at worst (hibernation makes it far less) |
 | SQL storage | 5 GB total | a few KB |
+| SQL rows written | check the current limit (it is a daily cap on the free plan) | ~500-1,500: only changed rows are written (a registration is about 2-3 rows, a QR rotation 2) |
 
 - Alarms: 2 per minute, only during `REGISTRATION`, so ~240 for an event.
 - Incoming WebSocket messages are billed at a 20:1 ratio. Outgoing messages are free.
@@ -213,7 +214,7 @@ wheel-of-who/
 
 ## 17. Build order
 
-1. Core rules and tests (done). 2. DO adapter and Worker. 3. QR encoder. 4. Join page. 5. Wheel and screen. 6. Host console. 7. Hardening, export and purge. 8. Rehearsal.
+1. Core rules and tests (done). 2. DO adapter and Worker (done). 3. QR encoder. 4. Join page. 5. Wheel and screen. 6. Host console. 7. Hardening, export and purge. 8. Rehearsal.
 
 ## 18. Deployment
 
@@ -225,3 +226,50 @@ wheel-of-who/
 1. One deployment serving many events (the plan's default, assumed but not yet confirmed) or a fresh deploy per event.
 
 Resolved: the division list (7 divisions, section 6) and the Employee ID format (8 digits, section 6).
+
+## 20. Routes, cookies and protocol (as built in milestone 2)
+
+### Routes
+
+| Route | Who | What |
+|---|---|---|
+| `GET /new`, `POST /new` | deployer | Form, or create with `Authorization: Bearer <CREATE_KEY>` / JSON `{key}` / form field `key`. Returns the two secret links (HTML, or JSON with `Accept: application/json`). |
+| `GET /h/<id>/<token>`, `GET /s/<id>/<token>` | host, projector | Checked by the DO against the current epoch. Sets the cookie, 302 to `/h/<id>` or `/s/<id>`. Wrong token: plain 404. |
+| `GET /h/<id>`, `/s/<id>`, `/j/<id>` | anyone | Static page shells. No secrets inside. |
+| `GET /j/<id>?t=<qr>` | phone | A scan. Valid token: device cookie + 5-minute ticket cookie, 302 to `/j/<id>`. Otherwise 302 to `/j/<id>?e=expired` or `?e=closed`. |
+| `GET /api/<id>/ws?role=host\|screen\|phone` | each role | WebSocket (Hibernation API). Cookie for the role required, `Origin` must match. |
+| `GET /api/<id>/state?role=...` | each role | The same snapshot over plain HTTP. |
+| `POST /api/<id>/register`, `/edit` | phone | Register needs the ticket cookie. Edit needs only the device cookie. `GET /api/<id>/me` reads back the device's own entry. |
+| `POST /api/<id>/host/<cmd>` | host | `lock`, `unlock`, `spin`, `resolve`, `remove`, `divisions`, `rotate-link`, `purge` (body `{"confirm":"DELETE"}`). |
+| `GET /api/<id>/host/export` | host | JSON export with Employee IDs and the verified chain. |
+| `GET /api/<id>/audit` | host or projector | The hash-chained log and its verification result. |
+
+All POSTs check `Origin`. Request bodies are capped at 2 KB while streaming. Every response is `Cache-Control: no-store`, `nosniff`, `Referrer-Policy: no-referrer`; pages add a strict CSP and `X-Frame-Options: DENY`.
+
+### Cookies (all HttpOnly, per event)
+
+| Cookie | SameSite | Lifetime | Value |
+|---|---|---|---|
+| `wow_h_<id>`, `wow_s_<id>` | Strict | 12 h | The link token itself, re-verified against the current epoch on every request, so a rotation kills it. |
+| `wow_d_<id>` | Lax | 24 h | `<deviceId>.<HMAC>`: a device identity, only ever issued by a valid QR scan. |
+| `wow_t_<id>` | Lax | 5 min | `<deviceId>.<issuedAt>.<HMAC>`: the proof of presence needed to register. |
+
+Device and ticket cookies are Lax, not Strict, because the scan is a cross-site navigation from the camera app; a Strict cookie would not be sent on it and every rescan would look like a new device.
+
+### WebSocket messages
+
+Server to client: `snapshot` (`v` = audit sequence number, `serverTime`, `role`, `head`, `view`, plus `qr` for the projector), `token` (projector only, each rotation), `draw_start` (projector and host only: `n, winnerSlot, poolSize, u, spins, durationMs, startAt, serverTime`), `pong`, `purged`. Client to server: `{t:"ping", c}` (clock sync, echoed with the server time) and `{t:"snapshot"}` (resync). Anything else is ignored; messages over 256 bytes or over 60 per minute close the socket.
+
+Views: host gets `hostView` (names, IDs, everything); projector gets `publicView` (names and labels, no IDs) plus the QR token; a phone gets `phoneView` (its own entry, counts, resolved winners). A phone learns the pending winner only when the alarm fires at the end of the animation (`startAt + durationMs`).
+
+### One alarm, two jobs
+
+REGISTRATION: mint a new QR token every 30 s. DRAWN: wake at the end of the animation and broadcast so phones pass the reveal time. No other phase has an alarm. The next alarm time is computed by `nextAlarmAt` in the core and only moves forward, so it cannot loop.
+
+### Decisions and findings
+
+- **Secret-link checks are in the DO, not the Worker**, because the epoch is stored there. The Worker routes by event id format only.
+- **Stale sockets after a link rotation.** In local `wrangler dev`, a server-initiated `close()` is dropped for a WebSocket that has not yet sent any message of its own (observed with an idle socket; it works once the client has sent one, for example the clock-sync ping). The runtime behaviour in production was not verified. So the security property does not depend on the close frame: every host and projector socket records the epoch it connected under, and all broadcasts skip sockets from an older epoch. Real clients should send a `ping` right after connecting, which they need for clock sync anyway.
+- **Purge** drops all rows (`storage.deleteAll()`), recreates the schema, and writes a tombstone: the event row (phase `PURGED`) and a single `purged` audit record with counts only.
+- **Database guarantees**, in addition to the core's checks: `emp_id` must be 8 ASCII digits stored as text (CHECK); partial unique indexes give one live entry per Employee ID and per device (a removed entry releases both); the audit table rejects UPDATE and DELETE through triggers.
+- **Rate limits** (in memory, per Durable Object; they reset if the object is evicted, the hard caps live in the data): 10 registration or edit attempts per minute per device, 300 per IP, 120 scans per IP, 30 failed secret-link attempts per IP.

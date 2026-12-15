@@ -9,9 +9,11 @@
   },
   "scripts": {
     "test": "node --test",
-    "dev": "wrangler dev"
+    "dev": "wrangler dev",
+    "test:integration": "node --test --test-concurrency=3 \"integration/*.it.js\""
   },
   "devDependencies": {
-    "wrangler": "^4.173.1"
+    "wrangler": "^4.173.1",
+    "ws": "^8.23.2"
   }
 }

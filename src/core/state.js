@@ -37,6 +37,8 @@ export const PHASES = Object.freeze({
 });
 
 export const DRAW_DURATION_MS = 8000;
+/** Delay between the spin command and the animation start, so screen and host can prepare. */
+export const DRAW_LEAD_MS = 1500;
 export const DEFAULT_EVENT_NAME = 'Wheel Of Who?';
 
 // ---------------------------------------------------------------- helpers
@@ -406,8 +408,8 @@ const bySlot = (a, b) => (a.slot ?? Infinity) - (b.slot ?? Infinity);
 /**
  * What the projector and phones may see: full names, wheel labels and
  * divisions. Never Employee IDs or device ids. The pending draw (who is about to win) is
- * included only when `revealPending` is set (projector and host); phones get
- * nothing until the draw is resolved.
+ * included only when `revealPending` is set (projector and host). Phones use
+ * `phoneView` instead, which holds the winner back until the animation ends.
  */
 export function publicView(state, { revealPending = false } = {}) {
   const shown = state.entries.filter((e) => e.status !== 'removed');
@@ -433,7 +435,13 @@ export function publicView(state, { revealPending = false } = {}) {
       .map((d) => ({ n: d.n, entryId: d.entryId, name: d.name, label: d.label, division: d.division, reason: d.reason })),
     pendingDraw:
       revealPending && pending
-        ? { n: pending.n, winnerIndex: pending.winnerIndex, poolSize: pending.poolSize, params: pending.params }
+        ? {
+            n: pending.n,
+            winnerIndex: pending.winnerIndex,
+            poolSize: pending.poolSize,
+            params: pending.params,
+            ...drawTiming(pending),
+          }
         : null,
   };
 }
@@ -495,4 +503,61 @@ export function isTokenValid(tokens, presented, now) {
 export function isTicketFresh(issuedAt, now) {
   const age = now - issuedAt;
   return age >= 0 && age < TICKET_TTL_MS;
+}
+
+// ------------------------------------------------- timing, alarms, phones
+
+/** When the wheel animation starts and ends for a draw, in server time (ms). */
+export function drawTiming(draw) {
+  const startAt = draw.drawnAt + DRAW_LEAD_MS;
+  return { startAt, endAt: startAt + draw.params.durationMs };
+}
+
+/**
+ * When the single Durable Object alarm should next fire, or null for none.
+ * REGISTRATION: rotate the QR token every 30s (right away if there is none).
+ * DRAWN: wake at the end of the animation so phones can be told the winner.
+ * Every other phase needs no alarm, which keeps usage minimal.
+ */
+export function nextAlarmAt(state, tokens, now) {
+  if (state.phase === PHASES.REGISTRATION) {
+    const issued = tokens?.current?.issuedAt;
+    return issued == null ? now : issued + QR_ROTATE_MS;
+  }
+  if (state.phase === PHASES.DRAWN) {
+    // Once the reveal time has passed there is nothing left to wake for (and no alarm loop).
+    const { endAt } = drawTiming(state.draws[state.draws.length - 1]);
+    return endAt > now ? endAt : null;
+  }
+  return null;
+}
+
+/**
+ * What one phone may see. No entry list, no other people's data. Its own
+ * entry (`me`) is included. The pending winner is revealed only once the
+ * animation has finished (`now >= endAt`), so a phone never spoils the spin.
+ */
+export function phoneView(state, { deviceId, now }) {
+  const mine = state.entries.find((e) => e.status !== 'removed' && e.deviceId === deviceId);
+  const pending = state.phase === PHASES.DRAWN ? state.draws[state.draws.length - 1] : null;
+  const revealed = pending && now >= drawTiming(pending).endAt;
+  return {
+    id: state.id,
+    name: state.name,
+    phase: state.phase,
+    divisions: [...state.divisions],
+    registeredCount: state.entries.filter((e) => e.status !== 'removed').length,
+    me: mine ? { id: mine.id, name: mine.name, label: mine.label, division: mine.division, status: mine.status } : null,
+    banned: state.bannedDevices.includes(deviceId),
+    lockedAt: state.lockedAt,
+    listHash: state.listHash,
+    drawCount: state.drawCount,
+    winners: state.draws
+      .filter((d) => d.resolution === 'confirmed')
+      .map((d) => ({ n: d.n, name: d.name, label: d.label, division: d.division })),
+    noShows: state.draws
+      .filter((d) => d.resolution === 'no_show')
+      .map((d) => ({ n: d.n, name: d.name, label: d.label, division: d.division, reason: d.reason })),
+    pendingWinner: revealed ? { n: pending.n, name: pending.name, label: pending.label, division: pending.division } : null,
+  };
 }

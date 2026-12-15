@@ -1,0 +1,3 @@
+/* Placeholder styles. The real stylesheet is built with the pages. */
+body { font-family: system-ui, sans-serif; margin: 0; padding: 1rem; }
+main { max-width: 40rem; margin: 0 auto; }

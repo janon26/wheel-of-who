@@ -11,7 +11,11 @@ import {
   editEntry,
   hostView,
   isTicketFresh,
+  DRAW_LEAD_MS,
+  drawTiming,
   isTokenValid,
+  nextAlarmAt,
+  phoneView,
   lock,
   publicView,
   purge,
@@ -754,5 +758,97 @@ describe('full names are public (names, never IDs)', () => {
     b.entries[0].name = 'Mark Rossi';
     const rng = () => seq([1]);
     assert.notEqual(must(lock(a, ctx({ rng: rng() }))).state.listHash, must(lock(b, ctx({ rng: rng() }))).state.listHash);
+  });
+});
+
+describe('draw timing, alarms and the phone view', () => {
+  test('timing: the animation starts 1.5s after the spin and lasts 8s', () => {
+    const d = drawAt(locked(3), 0).draw;
+    const t = drawTiming(d);
+    assert.equal(DRAW_LEAD_MS, 1500);
+    assert.equal(t.startAt, d.drawnAt + 1500);
+    assert.equal(t.endAt, d.drawnAt + 1500 + 8000);
+  });
+
+  test('the screen and host see the timing in pendingDraw', () => {
+    const s = drawAt(locked(3), 1);
+    const p = publicView(s.state, { revealPending: true }).pendingDraw;
+    assert.deepEqual({ startAt: p.startAt, endAt: p.endAt }, drawTiming(s.draw));
+  });
+
+  test('alarm: REGISTRATION rotates the QR token every 30s, immediately when there is none', () => {
+    const s = registered(1).state;
+    assert.equal(nextAlarmAt(s, null, 5000), 5000);
+    assert.equal(nextAlarmAt(s, rotateTokens(null, 'A', 1000), 5000), 31_000);
+  });
+
+  test('alarm: a late rotation fires at once (the time is in the past)', () => {
+    const s = registered(1).state;
+    assert.ok(nextAlarmAt(s, rotateTokens(null, 'A', 1000), 90_000) <= 90_000);
+  });
+
+  test('alarm: LOCKED, FINISHED and PURGED need none', () => {
+    for (const make of [AT.LOCKED, AT.LOCKED_AFTER_DRAW, AT.FINISHED, AT.PURGED]) {
+      assert.equal(nextAlarmAt(make(), null, 5000), null);
+    }
+  });
+
+  test('alarm: DRAWN wakes at the end of the animation, and never again afterwards (no alarm loop)', () => {
+    const s = drawAt(locked(3), 0);
+    const { endAt } = drawTiming(s.draw);
+    assert.equal(nextAlarmAt(s.state, null, s.draw.drawnAt), endAt);
+    assert.equal(nextAlarmAt(s.state, null, endAt - 1), endAt);
+    assert.equal(nextAlarmAt(s.state, null, endAt), null);
+    assert.equal(nextAlarmAt(s.state, null, endAt + 60_000), null);
+  });
+
+  describe('phoneView', () => {
+    test('holds back the winner until the animation ends', () => {
+      const s = drawAt(locked(4), 2);
+      const { endAt } = drawTiming(s.draw);
+      const before = phoneView(s.state, { deviceId: 'd0', now: endAt - 1 });
+      assert.equal(before.pendingWinner, null);
+      const after = phoneView(s.state, { deviceId: 'd0', now: endAt });
+      assert.equal(after.pendingWinner.label, s.draw.label);
+      assert.equal(after.pendingWinner.name, s.draw.name);
+    });
+
+    test('contains no entry list, no Employee IDs, no device ids, and no pending-draw internals', () => {
+      const s = drawAt(locked(4), 2);
+      const v = phoneView(s.state, { deviceId: 'd0', now: drawTiming(s.draw).endAt + 1 });
+      const text = JSON.stringify(v);
+      assert.equal('entries' in v, false);
+      for (const id of IDS) assert.ok(!text.includes(id));
+      assert.ok(!/empId|deviceId|"d[0-9]"|winnerIndex|poolHash/.test(text));
+    });
+
+    test('includes only this device\'s own entry', () => {
+      const { state } = registered(3);
+      const mine = phoneView(state, { deviceId: 'd1', now: 1 });
+      assert.equal(mine.me.id, 'e1');
+      assert.equal(mine.me.name, 'Priya Nair');
+      assert.equal(mine.registeredCount, 3);
+      assert.equal(phoneView(state, { deviceId: 'stranger', now: 1 }).me, null);
+    });
+
+    test('shows a removed, banned device that it is banned and has no entry', () => {
+      let { state } = registered(2);
+      state = must(removeEntry(state, { entryId: 'e0', reason: 'squatter' }, ctx())).state;
+      const v = phoneView(state, { deviceId: 'd0', now: 1 });
+      assert.equal(v.me, null);
+      assert.equal(v.banned, true);
+      assert.equal(phoneView(state, { deviceId: 'd1', now: 1 }).banned, false);
+    });
+
+    test('lists resolved winners and no-shows with names', () => {
+      let s = drawAt(locked(3), 0);
+      s = must(resolve(s.state, { resolution: 'confirmed' }, ctx()));
+      const d2 = drawAt(s.state, 0);
+      const done = must(resolve(d2.state, { resolution: 'no_show', reason: 'gone' }, ctx())).state;
+      const v = phoneView(done, { deviceId: 'dX', now: 1 });
+      assert.equal(v.winners.length, 1);
+      assert.equal(v.noShows[0].reason, 'gone');
+      assert.ok(v.winners[0].name);
+    });
   });
 });
