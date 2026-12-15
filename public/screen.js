@@ -9,7 +9,8 @@
 // All text from the server goes in with textContent or a text node. The wheel
 // labels are drawn on a canvas, which cannot execute anything.
 
-import { backoffDelay, shouldApplySnapshot } from './join-logic.js';
+import { shouldApplySnapshot } from './join-logic.js';
+import { createLiveLink } from './live.js';
 import { dot, h } from './dom.js';
 import { encode, toSvgElement } from './qr.js';
 import { createWheel } from './wheel.js';
@@ -68,7 +69,7 @@ let rafId = null;
 let panelKind = null;
 let ui = {};
 let logOpen = false;
-let stopped = false; // the link is dead; stop reconnecting
+let link = null; // the live connection (live.js)
 
 // ----------------------------------------------------------------- helpers
 
@@ -85,7 +86,7 @@ function keyed(slot, key, build) {
 }
 
 function showFatal(title, body) {
-  stopped = true;
+  link?.stop(); // the link is dead: stop reconnecting
   stage.replaceChildren(h('section', { class: 'fatal', role: 'alert' }, h('h1', { text: title }), h('p', { text: body })));
 }
 
@@ -389,7 +390,6 @@ function applySnapshot(m) {
   version = m.v;
   head = m.head;
   qr = m.qr ?? null;
-  lastSnapshotAt = Date.now();
   render();
 }
 
@@ -431,90 +431,21 @@ document.addEventListener('keydown', (e) => {
 
 // ------------------------------------------------------------------ live link
 
-let socket = null;
-let attempt = 0;
-let reconnectTimer = null;
-let offlineTimer = null;
-let lastSnapshotAt = 0;
-let pingTimer = null;
-let resyncTimer = null;
-
-function setConnected(ok) {
-  clearTimeout(offlineTimer);
-  if (ok) {
-    connectionEl.hidden = true;
-    return;
+function onMessage(m) {
+  if (m.t === 'snapshot') applySnapshot(m);
+  else if (m.t === 'pong') clock.addSample({ sentAt: m.c, serverTime: m.s, receivedAt: Date.now() });
+  else if (m.t === 'token' && qr) {
+    qr = { token: m.token, issuedAt: m.issuedAt, rotateMs: m.rotateMs ?? qr.rotateMs };
+    if (panelKind === 'register') updateRegister();
+  } else if (m.t === 'draw_start') {
+    const next = normalizePlan(m);
+    if (next && view && (!plan || plan.n !== next.n)) startSpin(next);
+  } else if (m.t === 'purged') {
+    refresh();
   }
-  offlineTimer = setTimeout(() => {
-    connectionEl.textContent = 'Reconnecting…';
-    connectionEl.hidden = false;
-  }, 3000);
-}
-
-const sendJson = (o) => socket?.readyState === 1 && socket.send(JSON.stringify(o));
-const ping = () => sendJson({ t: 'ping', c: Date.now() });
-
-function connect() {
-  if (stopped || (socket && socket.readyState <= 1)) return;
-  clearTimeout(reconnectTimer);
-  const scheme = location.protocol === 'https:' ? 'wss' : 'ws';
-  const ws = new WebSocket(`${scheme}://${location.host}/api/${eventId}/ws?role=screen`);
-  socket = ws;
-  ws.addEventListener('open', () => {
-    attempt = 0;
-    setConnected(true);
-    ping(); // the first message also tells the server this is a live client
-    setTimeout(ping, 300);
-    setTimeout(ping, 800);
-  });
-  ws.addEventListener('message', (ev) => {
-    let m;
-    try {
-      m = JSON.parse(ev.data);
-    } catch {
-      return;
-    }
-    if (m.t === 'snapshot') applySnapshot(m);
-    else if (m.t === 'pong') clock.addSample({ sentAt: m.c, serverTime: m.s, receivedAt: Date.now() });
-    else if (m.t === 'token' && qr) {
-      qr = { token: m.token, issuedAt: m.issuedAt, rotateMs: m.rotateMs ?? qr.rotateMs };
-      if (panelKind === 'register') updateRegister();
-    } else if (m.t === 'draw_start') {
-      const next = normalizePlan(m);
-      if (next && view && (!plan || plan.n !== next.n)) startSpin(next);
-    } else if (m.t === 'purged') {
-      refresh();
-    }
-  });
-  ws.addEventListener('close', async (ev) => {
-    if (socket !== ws || stopped) return;
-    setConnected(false);
-    if (ev.code === 4001 || attempt >= 2) {
-      // Is the link itself dead (replaced by the host)? Only a plain request can tell.
-      const res = await api(`/api/${eventId}/state?role=screen`);
-      if (res.status === 401 || res.status === 404) {
-        showFatal('This projector link is no longer valid', 'The host has replaced the links. Open the new projector link from the host.');
-        return;
-      }
-    }
-    reconnectTimer = setTimeout(connect, backoffDelay(attempt++, Math.random()));
-  });
 }
 
 function startTimers() {
-  clearInterval(pingTimer);
-  clearInterval(resyncTimer);
-  pingTimer = setInterval(ping, 10_000);
-  // Ask for a fresh snapshot now and then. A socket that has silently gone stale (for example after the
-  // host replaced the links) gets no answer, and that is how we find out.
-  resyncTimer = setInterval(() => {
-    if (!socket || socket.readyState !== 1) return;
-    if (Date.now() - lastSnapshotAt > 75_000) {
-      socket.close();
-      return;
-    }
-    sendJson({ t: 'snapshot' });
-  }, 30_000);
   setInterval(tickTimer, 250);
 }
 
@@ -523,13 +454,9 @@ async function refresh() {
   if (res.status === 200) applySnapshot(res.data);
 }
 
-window.addEventListener('online', () => view && (!socket || socket.readyState > 1 ? connect() : sendJson({ t: 'snapshot' })));
+// The spin is recomputed from the clock, so a tab that was asleep catches up at once when it wakes.
 document.addEventListener('visibilitychange', () => {
-  if (!document.hidden && view) {
-    if (!socket || socket.readyState > 1) connect();
-    else sendJson({ t: 'snapshot' });
-    schedule(); // the spin is recomputed from the clock, so a sleeping tab catches up at once
-  }
+  if (!document.hidden && view) schedule();
 });
 
 // --------------------------------------------------------------------- start
@@ -548,7 +475,22 @@ async function init() {
   if (res.status === 200) {
     applySnapshot(res.data);
     wheel.resize();
-    connect();
+    link = createLiveLink({
+      eventId,
+      role: 'screen',
+      onMessage,
+      onStatus: ({ connected }) => {
+        connectionEl.hidden = connected;
+        if (!connected) connectionEl.textContent = 'Reconnecting…';
+      },
+      // Has the link itself been replaced by the host? Only a plain request can tell.
+      isDead: async () => {
+        const r = await api(`/api/${eventId}/state?role=screen`);
+        return r.status === 401 || r.status === 404;
+      },
+      onDead: () => showFatal('This projector link is no longer valid', 'The host has replaced the links. Open the new projector link from the host.'),
+    });
+    link.start();
     startTimers();
     navigator.wakeLock?.request('screen').catch(() => {}); // keep the projector from sleeping
   } else if (res.status === 401 || res.status === 404) {

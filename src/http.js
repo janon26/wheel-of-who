@@ -36,11 +36,24 @@ export const screenCookieName = (eventId) => `wow_s_${eventId}`;
 export const deviceCookieName = (eventId) => `wow_d_${eventId}`;
 export const ticketCookieName = (eventId) => `wow_t_${eventId}`;
 
-/** Headers for every response: nothing cached, no sniffing, no referrer (tokens live in URLs). */
+/**
+ * The security headers every response carries, and `public/_headers` repeats for static files (a test keeps
+ * the two in step). Over plain http (local development) browsers ignore Strict-Transport-Security.
+ */
+export const SECURITY_HEADERS = Object.freeze({
+  'X-Content-Type-Options': 'nosniff', // never guess a content type
+  'Referrer-Policy': 'no-referrer', // secret links must not leak in a Referer header
+  'X-Frame-Options': 'DENY', // nobody may frame these pages (also frame-ancestors in the CSP)
+  'Strict-Transport-Security': 'max-age=31536000', // use https only, for a year
+  'Permissions-Policy': 'camera=(), microphone=(), geolocation=(), payment=(), usb=(), bluetooth=(), serial=()', // features this app never needs
+  'Cross-Origin-Opener-Policy': 'same-origin', // no other site can hold a reference to these windows
+  'Cross-Origin-Resource-Policy': 'same-origin', // no other site can embed these responses
+});
+
+/** Headers for every response: the security headers, and nothing cached (names and tokens live here). */
 export const BASE_HEADERS = Object.freeze({
   'Cache-Control': 'no-store',
-  'X-Content-Type-Options': 'nosniff',
-  'Referrer-Policy': 'no-referrer',
+  ...SECURITY_HEADERS,
 });
 
 /**
@@ -70,7 +83,6 @@ export function withSecurityHeaders(response, { html = false } = {}) {
   if (response.status === 101) return response;
   const r = new Response(response.body, response);
   for (const [k, v] of Object.entries(BASE_HEADERS)) r.headers.set(k, v);
-  r.headers.set('X-Frame-Options', 'DENY');
   if (html) r.headers.set('Content-Security-Policy', CSP);
   return r;
 }
@@ -84,6 +96,21 @@ export function originAllowed(request, url) {
 /** Escape text for inclusion in an HTML body or attribute. */
 export function escapeHtml(s) {
   return String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+}
+
+/**
+ * An error as one safe line for the logs: its kind and message, with any run of 8 or more digits masked (an
+ * Employee ID must never reach a log), control characters removed, and capped in length.
+ */
+export function safeErrorText(err) {
+  const name = typeof err?.name === 'string' ? err.name : 'Error';
+  let message;
+  try {
+    message = typeof err?.message === 'string' ? err.message : String(err ?? '');
+  } catch {
+    message = '(unprintable)'; // e.g. an object with no prototype: a logger must never throw while handling an error
+  }
+  return `${name}: ${message}`.replace(/[0-9]{8,}/g, '********').replace(/[\u0000-\u001f\u007f]/g, ' ').slice(0, 200);
 }
 
 /** HTTP status for a core error code. */

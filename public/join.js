@@ -5,7 +5,6 @@
 // no inline style anywhere, which is what lets the strict CSP stay strict.
 
 import {
-  backoffDelay,
   canEdit,
   errorMessage,
   fieldMessage,
@@ -19,6 +18,7 @@ import {
   youWon,
 } from './join-logic.js';
 import { h } from './dom.js';
+import { createLiveLink } from './live.js';
 
 const app = document.getElementById('app');
 const eventNameEl = document.getElementById('event-name');
@@ -412,85 +412,25 @@ async function refresh() {
 
 // ------------------------------------------------------------------ live link
 
-let socket = null;
-let attempt = 0;
-let reconnectTimer = null;
-let pingTimer = null;
-let awaitingPongSince = null;
-let offlineTimer = null;
-
-function setConnected(ok) {
-  clearTimeout(offlineTimer);
-  if (ok) {
-    connectionEl.hidden = true;
-    return;
-  }
-  // Only say something if it lasts; a quick reconnect should not flicker.
-  offlineTimer = setTimeout(() => {
-    connectionEl.textContent = 'Reconnecting…';
-    connectionEl.hidden = false;
-  }, 3000);
+function onMessage(m) {
+  if (m.t === 'snapshot' && shouldApplySnapshot(version, m)) setView(m.view, m.v);
+  else if (m.t === 'purged') refresh();
 }
 
-function connect() {
-  if (socket && socket.readyState <= 1) return;
-  clearTimeout(reconnectTimer);
-  const scheme = location.protocol === 'https:' ? 'wss' : 'ws';
-  const ws = new WebSocket(`${scheme}://${location.host}/api/${eventId}/ws?role=phone`);
-  socket = ws;
-  ws.addEventListener('open', () => {
-    attempt = 0;
-    awaitingPongSince = null;
-    setConnected(true);
-    ws.send(JSON.stringify({ t: 'ping', c: Date.now() })); // the server expects a first message from a live client
+function startLiveLink() {
+  const link = createLiveLink({
+    eventId,
+    role: 'phone',
+    onMessage,
+    onStatus: ({ connected }) => {
+      connectionEl.hidden = connected;
+      if (!connected) connectionEl.textContent = 'Reconnecting…';
+    },
+    // A phone keeps trying: there is no link to be replaced, only a signal to come back.
+    isDead: async () => false,
   });
-  ws.addEventListener('message', (ev) => {
-    let m;
-    try {
-      m = JSON.parse(ev.data);
-    } catch {
-      return;
-    }
-    if (m.t === 'snapshot' && shouldApplySnapshot(version, m)) setView(m.view, m.v);
-    else if (m.t === 'pong') awaitingPongSince = null;
-    else if (m.t === 'purged') refresh();
-  });
-  ws.addEventListener('close', () => {
-    if (socket !== ws) return;
-    setConnected(false);
-    reconnectTimer = setTimeout(connect, backoffDelay(attempt++, Math.random()));
-  });
+  link.start();
 }
-
-// Keep-alive that also notices a dead connection (phones often lose one silently).
-function startPinging() {
-  clearInterval(pingTimer);
-  pingTimer = setInterval(() => {
-    if (!socket || socket.readyState !== 1) return;
-    if (awaitingPongSince !== null && Date.now() - awaitingPongSince > 10_000) {
-      socket.close();
-      return;
-    }
-    if (awaitingPongSince === null) awaitingPongSince = Date.now();
-    socket.send(JSON.stringify({ t: 'ping', c: Date.now() }));
-  }, 25_000);
-}
-
-function resumeNow() {
-  if (!socket || socket.readyState > 1) {
-    clearTimeout(reconnectTimer);
-    connect();
-  } else if (socket.readyState === 1) {
-    socket.send(JSON.stringify({ t: 'snapshot' })); // resync after the phone was asleep
-  }
-}
-
-document.addEventListener('visibilitychange', () => {
-  if (!document.hidden && view) resumeNow();
-});
-window.addEventListener('online', () => {
-  if (view) resumeNow();
-});
 
 // ------------------------------------------------------------------- start
 
@@ -503,8 +443,7 @@ async function init() {
   const res = await api(`/api/${eventId}/state?role=phone`);
   if (res.status === 200) {
     setView(res.data.view, res.data.v, { initial: true });
-    connect();
-    startPinging();
+    startLiveLink();
   } else if (res.status === 404) {
     messageScreen('ended', 'This event does not exist', errorMessage('no_such_event'));
   } else if (res.status === 0) {

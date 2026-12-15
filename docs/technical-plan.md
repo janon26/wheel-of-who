@@ -1,6 +1,6 @@
 # Wheel Of Who? Technical Plan
 
-Status: milestones 1 (core rules), 2 (Durable Object adapter and Worker), 3 (QR encoder), 4 (join page), 5 (wheel and projector screen) and 6 (host console) are built and tested. Milestones 7-8 are still to do. Decisions come from `docs/design-decisions.md`.
+Status: milestones 1 (core rules), 2 (Durable Object adapter and Worker), 3 (QR encoder), 4 (join page), 5 (wheel and projector screen), 6 (host console) and 7 (hardening, export and deletion) are built and tested. Milestone 8 (rehearsal on a real deployment) is still to do. Decisions come from `docs/design-decisions.md`; the security walk-through is in `docs/security-review.md`.
 
 Note: this plan was drafted in a sandbox without network access. Where it mentions limits of that sandbox, they do not apply when building on a normal machine (see sections 2, 10, 16 and 18).
 
@@ -186,11 +186,21 @@ As built (milestone 3), in `public/qr.js`, a dependency-free ES module used by t
 | XSS via names | Names inserted with `textContent` only, strict CSP, control/bidi stripped | None |
 | Flooding | Caps and rate limits in the DO | A bigger flood could hit the free daily limit, so the host would fall back to the runbook |
 | Host link leaks | Cookie exchange, URL stripped, one-click rotate | Anyone who gets the link before rotation |
+| Guessing the create key at `/new` | 24+ character key, failed attempts throttled (10 per address and 50 in total per 10 minutes) | Someone can lock the deployer out of `/new` for 10 minutes; existing events are unaffected |
+| Weak secrets | `/new` refuses unless `MASTER_SECRET` is 32+ and `CREATE_KEY` 24+ characters | None |
+| A spreadsheet formula hidden in a name | Export prefixes risky cells; IDs written as text | The apostrophe is visible on names that really start with `=`, `+`, `-` or `@` |
+| An ID or name in a server log | `safeErrorText` masks 8+ digit runs and strips controls; the audit log refuses ID fields | None known |
+| Framing, sniffing, referrer leaks, another site's WebSocket | Security headers on every response and static file, Origin checks | None |
+| The deployment is down at the event | Offline fallback script (section 14) | Needs an export taken before the outage |
 
-## 13. Data deletion (manual, as chosen)
+The full walk-through with test evidence, findings and accepted risks is in `docs/security-review.md`.
 
-- Host console has **Export, then Delete all event data** (typed confirmation). It runs `storage.deleteAll()` and clears alarms.
-- A persistent banner in the console says "Names and Employee IDs are still stored on Cloudflare" until it is done.
+## 13. Data deletion (manual, as chosen; as built)
+
+- Host console has **Download a copy and delete** (three steps: download, tick "I downloaded and saved it", type `DELETE`). The server runs `storage.deleteAll()`, clears the alarm, rebuilds an empty database and leaves a bare tombstone: the event id and name, a count of draws, and one `purged` log line holding counts only. Every open page is told first and closes.
+- A persistent banner in the console says "Names and Employee IDs are still stored" in every phase until it is done.
+- The download is the JSON export (everything, with the log and its verification) and, for spreadsheets, two CSV files (people; draws and no-shows). See section 24.
+- Tested at rest: after a purge a sentinel name, Employee ID and no-show reason are absent from the persisted database files (with a control showing the search finds them before the purge).
 - Alternative: delete the Durable Object namespace in the Cloudflare dashboard.
 - Reminder: because deletion is manual, forgetting it leaves IDs stored indefinitely.
 
@@ -198,7 +208,15 @@ As built (milestone 3), in `public/qr.js`, a dependency-free ES module used by t
 
 - Screen or phone drops: auto-reconnect with backoff, then a full state snapshot (with a version number) resyncs it.
 - DO restart: all state is in SQLite, so nothing is lost.
-- Venue network down: before locking, screenshot or export the entrant list. As a last resort, a plain-Node fallback script can draw from the exported list with the same RNG.
+- Host link lost or leaked: use **Replace the links** in the console (needs the old link, so keep the host page open), or create a new event.
+- Create key lockout (`429` at `/new`): wait 10 minutes. Create the event before the day.
+- Venue network down, or the service is unavailable: **before locking, download the JSON copy** from the host console. If the network or the service fails later, run the offline draw on the host's own computer:
+
+  ```
+  node scripts/fallback-draw.js wheel-of-who-<event>.json
+  ```
+
+  It needs only Node 20 or newer and this repository (no `npm install`, no network). It draws with the same random code as the website (the pick is made first, with rejection sampling), takes the people still on the wheel in wheel order, shows the winner with the Employee ID to compare against the physical ID, and then insists on `y` (winner confirmed) or `n` plus a reason (no-show) before the next spin. Everything goes to `<export>.fallback-log.jsonl` as a hash chain; quitting and restarting replays that log, so a draw that was open is still open (no re-roll), and an altered log is refused. An export taken with a draw already open continues from that draw. The log and the export hold names and IDs: keep them private and delete them afterwards (they are git-ignored).
 
 ## 15. Repo layout
 
@@ -209,8 +227,12 @@ wheel-of-who/
   src/event-do.js          # DO adapter: WS hibernation, SQLite, alarms
   src/core/                # state.js rng.js labels.js chain.js validate.js (pure, tested)
   public/                  # screen.html join.html host.html wheel.js qr.js ui.css
+  scripts/                 # qr-preview.js (try a QR), fallback-draw.js (offline draw)
   test/                    # node:test suites
+  integration/             # real Worker + Durable Object + browser tests (*.it.js)
 ```
+
+The list above is the original sketch. Later milestones added more files in each folder (for example `src/store.js`, `src/auth.js`, `src/http.js`, `src/ratelimit.js`, `src/new-gate.js`, `src/core/export.js`, and the `*-logic.js`, `live.js` and `dom.js` helpers in `public/`); `AGENTS.md` has the current list.
 
 ## 16. Testing plan
 
@@ -222,7 +244,7 @@ wheel-of-who/
 
 ## 17. Build order
 
-1. Core rules and tests (done). 2. DO adapter and Worker (done). 3. QR encoder (done). 4. Join page (done). 5. Wheel and screen (done). 6. Host console (done). 7. Hardening, export and purge. 8. Rehearsal.
+1. Core rules and tests (done). 2. DO adapter and Worker (done). 3. QR encoder (done). 4. Join page (done). 5. Wheel and screen (done). 6. Host console (done). 7. Hardening, export and purge (done). 8. Rehearsal.
 
 ## 18. Deployment
 
@@ -361,7 +383,7 @@ Right column by phase: QR code and live count while registering; the locked list
 
 ## 23. Host console (as built in milestone 6)
 
-Files: `public/host.html`, `host.js` (page controller), `host-logic.js` (pure decisions, unit-tested), `host.css`, and `live.js` (a reconnecting WebSocket used by this page; the join and projector pages still carry their own copies, to be unified in milestone 7 with their existing tests as the safety net). The page is opened from the secret host link, which becomes an HttpOnly cookie and leaves the address bar.
+Files: `public/host.html`, `host.js` (page controller), `host-logic.js` (pure decisions, unit-tested), `host.css`, and `live.js` (a reconnecting WebSocket, shared by all three pages since milestone 7). The page is opened from the secret host link, which becomes an HttpOnly cookie and leaves the address bar.
 
 ### Design: one thing at a time, in plain words
 
@@ -404,3 +426,47 @@ The server's pick is an index into the entrants still on the wheel **in wheel or
 
 - Unit: `test/host-logic.test.js` (wheel order and the winner against the real core, search, the people list, steps, buttons, reasons, divisions, the delete safeguards, error wording), plus the contrast tests for the new danger and warning colours.
 - Browser (`integration/host.it.js`, real Chromium against the real Worker and Durable Object, 25 tests): first look and a bad link; live people and search; the phone layout; the whole squatter flow including Cancel, Escape and focus; blocking or not blocking the phone; the division list; lock, cancel and unlock; a full draw (spin, wait, compare the ID, confirm, no-show, finish); the double-click guard and the same-moment reveal as the projector; a page refresh mid-draw; replacing links; the download; every delete safeguard and the result on the projector and a phone; the banner in every phase; hostile names; jargon scan; reconnecting; keyboard use; and axe in every state, dialogs included, in both themes. Set `WOW_SHOTS=<folder>` to save screenshots.
+
+## 24. Hardening, export and deletion (as built in milestone 7)
+
+The full review is `docs/security-review.md`. What was built:
+
+### Spreadsheet export (`src/core/export.js`, host only)
+
+`GET /api/<event>/host/export?format=csv&sheet=people|draws` (JSON stays the default). UTF-8 with a byte order mark so Excel reads accents, CRLF line ends, every cell quoted, times as ISO 8601. Two protections:
+
+- **Leading zeros:** the Employee ID is written as `="00002991"`, a formula that yields text. It is the only formula the file ever contains, and the value must be exactly 8 digits or the export throws.
+- **Formula injection:** any untrusted text cell that starts with `=`, `+`, `-`, `@`, a tab or a carriage return (or a full-width look-alike, also after leading spaces) gets a leading apostrophe.
+
+The host console offers both sheets under "Download as a spreadsheet". Unknown sheet or format gives `400`.
+
+### Response headers
+
+Sent by the Worker on every response (`SECURITY_HEADERS` in `src/http.js`) and by Workers Assets for static files (`public/_headers`); a unit test fails if they differ: `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`, `X-Frame-Options: DENY`, `Strict-Transport-Security: max-age=31536000`, a `Permissions-Policy` that switches off camera, microphone, geolocation, payment, usb, bluetooth and serial (and leaves wake lock and full screen alone for the projector), `Cross-Origin-Opener-Policy` and `Cross-Origin-Resource-Policy` `same-origin`, plus the existing CSP and `Cache-Control: no-store` on dynamic responses.
+
+### Create-key protection (`src/new-gate.js`)
+
+A small Durable Object (`GATE`, migration `v2`) keeps in-memory counters of **failed** keys at `/new`: 10 per visitor address and 50 in total per 10 minutes. A correct key never counts. Over the limit: `429` with `Retry-After`. If the object is evicted the counters reset, which is fine for a rate limit. `/new` also refuses (`not_configured`) unless `MASTER_SECRET` has 32 or more and `CREATE_KEY` 24 or more characters.
+
+### Errors
+
+`export default { fetch }` wraps the router: any unexpected error returns `500 {"ok":false,"error":"internal"}`. Logging goes through `safeErrorText` (masks any run of 8 or more digits, strips control characters, caps at 200 characters, never throws), so an Employee ID cannot reach a log through an error message.
+
+### One reconnecting socket for all pages
+
+The join and projector pages now use `public/live.js` like the host console, instead of their own copies. Their existing browser suites were the safety net and all pass.
+
+### Offline fallback
+
+`scripts/fallback-draw.js` (section 14). Pure rules (`loadPool`, `drawNext`, `settle`, `replay`) are exported and unit-tested; the interactive loop is tested in process and as a real child process.
+
+### Optional test-only setting
+
+`QR_ROTATE_MS` (a Worker variable) can shorten the QR interval so the real-time tests finish in seconds. Values outside 5 seconds to 10 minutes, or not whole numbers, are ignored. Production leaves it unset: 2 minutes.
+
+### Testing added
+
+- `test/model.test.js`: 1,500 seeded random sequences of up to 70 actions (valid and invalid registrations, edits, removals, division changes, lock, unlock, draws, settlements, link rotation, purge) through the real core and a real SQLite store. After the steps it checks, among others: IDs are 8-digit text and unique among live entries, devices and labels are unique, nothing is added outside registration, slots are `0..n-1` and the list hash matches, no one wins or is drawn twice, a no-show is removed with its reason, the pool shrinks by exactly one per settlement, no Employee ID appears in any public view, phone view or audit event, previous states are never mutated, a failed action changes nothing and writes nothing, the audit chain verifies, and the database equals memory. A purge follows the Durable Object's path (new database, new log). A coverage check makes the test fail if the random walk stops reaching draws, winners, no-shows, finished or deleted events. Checked by breaking the rules on purpose.
+- `test/store.test.js`: hostile strings that skip validation round-trip and the tables survive.
+- `test/export.test.js`, `test/fallback-draw.test.js`, and header, secret-length and error-text tests in `test/http.test.js` and `test/auth.test.js`.
+- `integration/hardening.it.js` (real Worker and Durable Object, 11 tests): headers on every kind of response, WebSocket origin check, the create-key throttle, weak-secret refusal, about 5,900 anonymous requests, 200 at `/new`, 100 phone bodies, 350 host commands, hostile WebSocket frames, and the at-rest check after a purge.

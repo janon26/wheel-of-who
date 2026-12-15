@@ -33,7 +33,7 @@ export const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
  * Start wrangler dev. Pass `persistDir` to reuse state across restarts, and `vars` for extra settings
  * (for example { QR_ROTATE_MS: '8000' } to make the QR code rotate in seconds instead of minutes).
  */
-export async function startWorker({ persistDir, vars = {} } = {}) {
+export async function startWorker({ persistDir, vars = {}, anyStatusIsReady = false } = {}) {
   const port = await freePort();
   const inspectorPort = await freePort();
   const ownsDir = !persistDir;
@@ -68,7 +68,8 @@ export async function startWorker({ persistDir, vars = {} } = {}) {
     }
     try {
       const r = await fetch(`${base}/new`);
-      if (r.status === 200) break;
+      // A Worker started with deliberately weak secrets answers 500 (not configured): it is still up.
+      if (r.status === 200 || (anyStatusIsReady && r.status >= 200 && r.status < 600 && r.status !== 502 && r.status !== 503)) break;
     } catch {
       /* not up yet */
     }

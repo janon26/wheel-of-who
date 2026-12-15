@@ -1,6 +1,6 @@
 import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
-import { CSP, EVENT_ID_RE, escapeHtml, originAllowed, parseCookies, serializeCookie, statusFor } from '../src/http.js';
+import { BASE_HEADERS, CSP, EVENT_ID_RE, SECURITY_HEADERS, escapeHtml, originAllowed, parseCookies, safeErrorText, serializeCookie, statusFor } from '../src/http.js';
 import { createLimiter } from '../src/ratelimit.js';
 
 describe('cookies', () => {
@@ -72,7 +72,50 @@ describe('request checks', () => {
   });
 });
 
+describe('safe error text for logs', () => {
+  test('kind and message, on one line', () => {
+    assert.equal(safeErrorText(new TypeError('bad thing')), 'TypeError: bad thing');
+    assert.equal(safeErrorText('plain'), 'Error: plain');
+    assert.equal(safeErrorText(undefined), 'Error: ');
+    assert.equal(safeErrorText(null), 'Error: ');
+  });
+
+  test('an Employee ID (or any run of 8+ digits) never reaches a log', () => {
+    const e = new Error('CHECK constraint failed: emp_id = 00002991 for Mark Ross, also 123456789012');
+    const text = safeErrorText(e);
+    assert.ok(!text.includes('00002991') && !text.includes('123456789012'), text);
+    assert.match(text, /\*{8}/);
+    assert.match(text, /^Error: CHECK constraint failed/);
+  });
+
+  test('short digit runs are left alone, control characters are removed, and the length is capped', () => {
+    assert.equal(safeErrorText(new Error('code 1234567')), 'Error: code 1234567');
+    const messy = safeErrorText(new Error('a' + String.fromCharCode(10) + 'b' + String.fromCharCode(9) + 'c' + String.fromCharCode(0) + 'd'));
+    assert.ok(!/[\u0000-\u001f]/.test(messy), 'no control characters survive');
+    assert.equal(messy, 'Error: a b c d');
+    assert.ok(safeErrorText(new Error('x'.repeat(5000))).length <= 200);
+  });
+
+  test('an error object with odd fields does not throw', () => {
+    assert.equal(typeof safeErrorText({ name: 5, message: {} }), 'string');
+    assert.equal(safeErrorText(Object.create(null)), 'Error: (unprintable)');
+  });
+});
+
 describe('rate limiter', () => {
+  test('peek looks without counting, so only failures can be counted', () => {
+    const l = createLimiter({ windowMs: 1000, max: 2 });
+    for (let i = 0; i < 10; i++) assert.equal(l.peek('k', 0).ok, true, 'looking never uses up the allowance');
+    l.hit('k', 0);
+    assert.equal(l.peek('k', 1).ok, true);
+    l.hit('k', 2);
+    const blocked = l.peek('k', 3);
+    assert.equal(blocked.ok, false);
+    assert.equal(blocked.retryAfterMs, 997);
+    assert.equal(l.peek('other', 3).ok, true, 'other keys are unaffected');
+    assert.equal(l.peek('k', 1000).ok, true, 'the window ends');
+  });
+
   test('allows `max` hits per window then refuses, then recovers', () => {
     const l = createLimiter({ windowMs: 1000, max: 3 });
     assert.deepEqual([1, 2, 3].map(() => l.hit('k', 0).ok), [true, true, true]);
@@ -109,8 +152,21 @@ describe('static asset headers', () => {
     assert.equal(rules[0], '/*');
     const headers = Object.fromEntries(rules.slice(1).map((l) => [l.slice(0, l.indexOf(':')).trim(), l.slice(l.indexOf(':') + 1).trim()]));
     assert.equal(headers['Content-Security-Policy'], CSP, 'keep _headers and src/http.js in step');
-    assert.equal(headers['X-Content-Type-Options'], 'nosniff');
-    assert.equal(headers['Referrer-Policy'], 'no-referrer');
-    assert.equal(headers['X-Frame-Options'], 'DENY');
+    // Every security header the Worker sends is repeated for static files, with the same value, and nothing extra.
+    assert.deepEqual({ ...headers, 'Content-Security-Policy': undefined }, { ...SECURITY_HEADERS, 'Content-Security-Policy': undefined });
+    for (const [k, v] of Object.entries(SECURITY_HEADERS)) assert.equal(headers[k], v, k);
+  });
+
+  test('the security headers are what they should be', () => {
+    assert.equal(SECURITY_HEADERS['X-Content-Type-Options'], 'nosniff');
+    assert.equal(SECURITY_HEADERS['Referrer-Policy'], 'no-referrer');
+    assert.equal(SECURITY_HEADERS['X-Frame-Options'], 'DENY');
+    assert.match(SECURITY_HEADERS['Strict-Transport-Security'], /^max-age=[0-9]{7,}$/);
+    assert.match(SECURITY_HEADERS['Cross-Origin-Opener-Policy'], /same-origin/);
+    assert.match(SECURITY_HEADERS['Cross-Origin-Resource-Policy'], /same-origin/);
+    for (const feature of ['camera', 'microphone', 'geolocation', 'payment']) assert.match(SECURITY_HEADERS['Permissions-Policy'], new RegExp(`${feature}=\\(\\)`));
+    assert.doesNotMatch(SECURITY_HEADERS['Permissions-Policy'], /wake|fullscreen/, 'the projector needs wake lock and full screen');
+    assert.equal(BASE_HEADERS['Cache-Control'], 'no-store');
+    for (const k of Object.keys(SECURITY_HEADERS)) assert.equal(BASE_HEADERS[k], SECURITY_HEADERS[k], `BASE_HEADERS must include ${k}`);
   });
 });

@@ -533,6 +533,24 @@ describe('links, export and deleting everything', () => {
     await ctx.close();
   });
 
+  test('the spreadsheet downloads open with the Employee IDs intact and a hostile name made harmless', async () => {
+    const ev = await newEvent();
+    const { ctx, page } = await openHost(ev);
+    await join(ev, '=HYPERLINK("http://evil.example","x")', '00002991', 'OR');
+    await join(ev, 'Priya Nair', '00000042', 'CSSR');
+    await page.getByText('More tools').click();
+    const [download] = await Promise.all([page.waitForEvent('download'), page.getByRole('link', { name: 'People', exact: true }).click()]);
+    assert.match(download.suggestedFilename(), /-people.csv$/);
+    const text = readFileSync(await download.path(), 'utf8');
+    assert.ok(text.charCodeAt(0) === 0xfeff);
+    assert.ok(text.includes('"=""00002991"""') && text.includes('"=""00000042"""'));
+    assert.ok(text.includes(`"'=HYPERLINK(`), 'the hostile name starts with an apostrophe');
+    const [drawsDl] = await Promise.all([page.waitForEvent('download'), page.getByRole('link', { name: 'Draws and no-shows' }).click()]);
+    assert.match(drawsDl.suggestedFilename(), /-draws.csv$/);
+    assert.match(await bodyText(page), /including the zeros at the start/);
+    await ctx.close();
+  });
+
   test('"Download a copy and delete": every safeguard in turn, then everything is really gone', { timeout: 90_000 }, async () => {
     const ev = await newEvent();
     const { ctx, page, problems } = await openHost(ev);

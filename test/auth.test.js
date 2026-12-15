@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import { createHmac } from 'node:crypto';
 import {
   DEVICE_ID_RE,
+  MIN_CREATE_KEY,
+  MIN_MASTER_SECRET,
   deriveLinkToken,
   newDeviceId,
   secretIsUsable,
@@ -14,7 +16,7 @@ import {
 } from '../src/auth.js';
 import { TICKET_TTL_MS } from '../src/core/state.js';
 
-const SECRET = 'test-master-secret-0123456789';
+const SECRET = 'test-master-secret-0123456789-abcdefghij';
 const ID = 'EventId_1234';
 const b64url = (buf) => buf.toString('base64').replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 
@@ -48,9 +50,23 @@ describe('link tokens', () => {
     await assert.rejects(deriveLinkToken(SECRET, ID, 'admin', 0));
   });
 
-  test('secret usability', () => {
+  test('secret usability: long enough, and a string', () => {
     assert.equal(secretIsUsable(SECRET), true);
-    for (const s of [undefined, '', 'short', 5, null]) assert.equal(secretIsUsable(s), false);
+    for (const s of [undefined, '', 'short', 5, null, {}, ['x'.repeat(40)]]) assert.equal(secretIsUsable(s), false);
+  });
+
+  test('minimum lengths: 32 for the master secret, 24 for the create key (the setup makes 64 characters)', () => {
+    assert.equal(MIN_MASTER_SECRET, 32);
+    assert.equal(MIN_CREATE_KEY, 24);
+    assert.equal(secretIsUsable('x'.repeat(31)), false);
+    assert.equal(secretIsUsable('x'.repeat(32)), true);
+    assert.equal(secretIsUsable('x'.repeat(23), MIN_CREATE_KEY), false);
+    assert.equal(secretIsUsable('x'.repeat(24), MIN_CREATE_KEY), true);
+    // What the setup instructions generate (48 random bytes as base64url) comfortably passes both.
+    const generated = Buffer.from(Array.from({ length: 48 }, (_, i) => i * 5)).toString('base64url');
+    assert.equal(generated.length, 64);
+    assert.equal(secretIsUsable(generated), true);
+    assert.equal(secretIsUsable(generated, MIN_CREATE_KEY), true);
   });
 });
 
