@@ -1,6 +1,6 @@
 # Wheel Of Who? Technical Plan
 
-Status: milestones 1 (core rules, `src/core/`), 2 (Durable Object adapter and Worker) and 3 (QR encoder, `public/qr.js`) are built and tested. Milestones 4-8 are still to do. Decisions come from `docs/design-decisions.md`.
+Status: milestones 1 (core rules), 2 (Durable Object adapter and Worker), 3 (QR encoder) and 4 (join page) are built and tested. Milestones 5-8 are still to do. Decisions come from `docs/design-decisions.md`.
 
 Note: this plan was drafted in a sandbox without network access. Where it mentions limits of that sandbox, they do not apply when building on a normal machine (see sections 2, 10, 16 and 18).
 
@@ -222,7 +222,7 @@ wheel-of-who/
 
 ## 17. Build order
 
-1. Core rules and tests (done). 2. DO adapter and Worker (done). 3. QR encoder (done). 4. Join page. 5. Wheel and screen. 6. Host console. 7. Hardening, export and purge. 8. Rehearsal.
+1. Core rules and tests (done). 2. DO adapter and Worker (done). 3. QR encoder (done). 4. Join page (done). 5. Wheel and screen. 6. Host console. 7. Hardening, export and purge. 8. Rehearsal.
 
 ## 18. Deployment
 
@@ -282,3 +282,40 @@ REGISTRATION: mint a new QR token every 30 s. DRAWN: wake at the end of the anim
 - **Database guarantees**, in addition to the core's checks: `emp_id` must be 8 ASCII digits stored as text (CHECK); partial unique indexes give one live entry per Employee ID and per device (a removed entry releases both); the audit table rejects UPDATE and DELETE through triggers.
 - **Rate limits** (in memory, per Durable Object; they reset if the object is evicted, the hard caps live in the data): 10 registration or edit attempts per minute per device, 300 per IP, 120 scans per IP, 30 failed secret-link attempts per IP.
 - **Static asset headers (added in milestone 3).** Files served straight from Workers Assets (`/qr.js`, `/ui.css`, the page files) never pass through the Worker, so they would have had no `nosniff` and no CSP. `public/_headers` applies the same security headers and the same strict CSP to every static file, and a unit test fails if its CSP drifts from `src/http.js`. Integration tests check `/qr.js` (served as JavaScript) and direct hits on `/join`, `/host` and `/screen`.
+
+## 21. Join page (as built in milestone 4)
+
+Files: `public/join.html` (static skeleton), `public/join.js` (DOM and networking), `public/join-logic.js` (pure decisions, unit-tested in Node), `public/ui.css` (shared stylesheet). No framework, no build step, no inline script or style.
+
+### What a phone sees
+
+| Situation | Screen |
+|---|---|
+| Valid scan, registration open, no entry | The form: Name, Employee ID, Division. |
+| Has an entry | "You are in!": the wheel label, name, division, a live count of sign-ups, a status block, and "Edit my details" while registration is open. |
+| Opened `/j/<id>` with no scan, or `?e=expired` | "Scan the QR code to join" / "That QR code has expired". No form. |
+| Registration closed (`?e=closed`, or locked while visiting) | "Registration is closed". No form, ever. |
+| Host removed this phone and banned it | "This phone cannot sign up. Please see the host." Updates live. |
+| Event data deleted | "This event has ended". |
+
+The status block follows the event: registration open, list locked, "The wheel is spinning", then (only after the animation ends, as the server decides) the winner's name and division. If the winner is this phone: "That is you! Show your ID card to the host." Resolved winners collect under "Drawn so far".
+
+### Behaviour worth knowing
+
+- **The form is the Employee ID rule in one place.** `type="text" inputmode="numeric" maxlength="8"`, never `type="number"`, sent as a string, trimmed only. A local pre-check gives instant feedback; the server's answer always wins and is shown next to the right field. "ID already registered" says to see the host and keeps everything typed.
+- **A half-typed form is never thrown away.** Snapshots update the sign-up count, and the division list if the host edits it (keeping a still-valid choice), in place. The status box and winners list are rebuilt only when their content changes, so other people joining does not re-animate them.
+- **Live link.** After the first state fetch the page opens the phone WebSocket, sends a `ping` straight away, then every 25 s; no `pong` within 10 s closes the socket. It reconnects with 1 s, 2 s, 4 s... up to 15 s, resyncs when the tab becomes visible or the network returns, and shows "Reconnecting..." only if it lasts over 3 s. Snapshots older than the one on screen are ignored.
+- **Untrusted text.** Everything from the server goes in with `textContent` or a text node. The DOM helper refuses a `style` property. Static tests forbid `innerHTML`, `outerHTML`, `insertAdjacentHTML`, `document.write`, `eval`, `new Function`, `DOMParser`, inline handlers, inline `<script>`/`<style>`, `style=` attributes and any other-origin URL anywhere in `public/`.
+- **The page never shows an Employee ID**, except in the edit form, where a phone reads back its own entry.
+- **No draft storage.** Nothing is kept in the browser between visits.
+- **Event name.** Shown next to the brand only when it differs from the default.
+
+### Accessibility and design
+
+Mobile-first, one 30 rem column with 16 px gutters, 16 px inputs (no iOS zoom), 48 px touch targets, system fonts only, light and dark themes, `prefers-reduced-motion` respected, visible focus ring, focus moved to the new heading after a screen change, labelled controls, errors tied to fields with `aria-describedby`/`aria-invalid`, `role="status"` and `role="alert"` for live messages. Colour tokens are contrast-checked in both themes by a unit test (text 4.5:1, control borders and focus ring 3:1). axe-core runs against every screen in both themes (WCAG 2.0/2.1 A and AA plus best practice) with zero violations.
+
+### Testing
+
+- Unit: `test/join-logic.test.js` (decisions, messages, pre-check, reconnect timing), `test/static-pages.test.js` (the source rules above), `test/ui-css.test.js` (contrast).
+- Browser: `integration/join.it.js` drives mobile-sized Chromium (Playwright) against the real Worker and Durable Object: scan to form, validation, duplicate ID, expired ticket, expired and closed scans, XSS strings, bidi characters, 320 px wrap, half-typed form, division edits, edit then live lock, removal and ban, the full spin and reveal with a winner and a loser, connection loss and catch-up, keyboard order, 200% text, and axe. Set `WOW_SHOTS=<folder>` to save a screenshot of each state.
+- One-time setup on a new machine: `npx playwright install chromium`.

@@ -49,6 +49,7 @@ test/                node:test suites
 ## Commands (fill in as they are created)
 
 - `npm test`: run all unit tests (fast, no network, no runtime)
-- `npm run test:integration`: start the real Worker and Durable Object under `wrangler dev` and drive them over HTTP and WebSocket (about 90 s, includes a real-time QR rotation test; needs the dev dependencies, no secrets)
+- `npm run test:integration`: start the real Worker and Durable Object under `wrangler dev` and drive them over HTTP and WebSocket (about 90 s; includes a real-time QR rotation test and the real-browser tests of the join page, so it needs the Chromium download above; no secrets; set `WOW_SHOTS=<folder>` to save screenshots)
+- `npx playwright install chromium`: one-time download of the browser the page tests use (run it once after `npm install`; it is stored outside the repo)
 - `npm run qr -- "text"`: print a QR code in the terminal to try with a real phone camera (no argument: a sample joining URL)
 - `npx wrangler dev`: local dev server (copy `.dev.vars.example` to `.dev.vars` and fill in long random values first)

@@ -1,4 +1,25 @@
 <!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Join - Wheel Of Who?</title><link rel="stylesheet" href="/ui.css"></head>
-<body><main><h1>Join</h1><p>Placeholder page. The real page is built in milestone 4.</p></main></body></html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<meta name="robots" content="noindex, nofollow">
+<title>Join - Wheel Of Who?</title>
+<link rel="stylesheet" href="/ui.css">
+<script type="module" src="/join.js"></script>
+</head>
+<body class="join">
+<header class="topbar">
+  <span class="brand">Wheel Of Who?</span>
+  <span id="event-name" class="event-name"></span>
+</header>
+<main id="app" class="page">
+  <p class="loading">Loading&hellip;</p>
+</main>
+<p id="connection" class="conn" role="status" hidden></p>
+<noscript>
+  <div class="page"><p class="alert">This page needs JavaScript to sign you up. Please enable it and reload.</p></div>
+</noscript>
+</body>
+</html>
