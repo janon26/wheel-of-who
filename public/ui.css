@@ -13,7 +13,10 @@
   --accent: #0b5cad;
   --on-accent: #ffffff;
   --danger: #a82014;
+  --on-danger: #ffffff;
   --danger-bg: #fdecea;
+  --warn: #6b4200;
+  --warn-bg: #fff1cc;
   --success: #0b5a37;
   --success-bg: #e3f4ea;
   --info-bg: #e8f0fb;
@@ -35,7 +38,10 @@
     --accent: #7db4ff;
     --on-accent: #07121f;
     --danger: #ff9b91;
+    --on-danger: #2a0b08;
     --danger-bg: #3a1a18;
+    --warn: #ffd98a;
+    --warn-bg: #3a2c0a;
     --success: #7fe0aa;
     --success-bg: #12301f;
     --info-bg: #17263b;
@@ -218,6 +224,17 @@ button:focus-visible {
 
 .btn-secondary {
   color: var(--accent);
+  background: transparent;
+}
+
+.btn-danger {
+  color: var(--on-danger);
+  background: var(--danger);
+  border-color: var(--danger);
+}
+
+.btn-danger.btn-secondary {
+  color: var(--danger);
   background: transparent;
 }
 

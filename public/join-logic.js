@@ -167,6 +167,16 @@ export function statusFor(view) {
 
 // ------------------------------------------------------------- connection
 
+/**
+ * Whether to show an incoming snapshot message. Normally only if it is at least as new as the one on
+ * screen. A snapshot of a deleted event is ALWAYS shown: deleting restarts the audit log, so its version
+ * number goes backwards, and ignoring it would leave the old names on screen.
+ */
+export function shouldApplySnapshot(currentVersion, msg) {
+  if (msg?.view?.phase === 'PURGED') return true;
+  return shouldApply(currentVersion, msg?.v);
+}
+
 /** Whether an incoming snapshot is at least as new as the one on screen. Equal versions still apply (reveal is time-based). */
 export function shouldApply(currentVersion, incomingVersion) {
   return typeof incomingVersion === 'number' && (currentVersion === null || incomingVersion >= currentVersion);

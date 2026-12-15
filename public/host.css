@@ -1,0 +1,542 @@
+/* The host console. Builds on ui.css (tokens, buttons, forms). Written for a
+   volunteer on a laptop or a phone: big targets, plain structure, one main
+   thing to do at a time. */
+
+body.host .host-page {
+  max-width: 56rem;
+  margin: 0 auto;
+  padding: var(--gutter) var(--gutter) 4rem;
+  display: grid;
+  gap: 1rem;
+}
+
+h2 {
+  margin: 0 0 0.5rem;
+}
+
+.section {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 1.1rem 1.25rem;
+}
+
+.section > :last-child {
+  margin-bottom: 0;
+}
+
+/* ------------------------------------------------------------------ banner */
+
+.banner {
+  display: grid;
+  gap: 0.6rem;
+  padding: 0.9rem 1.1rem;
+  color: var(--text);
+  background: var(--warn-bg);
+  border: 2px solid var(--warn);
+  border-radius: var(--radius);
+}
+
+.banner p {
+  margin: 0;
+}
+
+.banner strong {
+  color: var(--warn);
+}
+
+.banner .btn {
+  width: auto;
+  justify-self: start;
+  margin: 0;
+}
+
+.notice-slot:empty {
+  display: none;
+}
+
+.notice-slot .notice,
+.notice-slot .alert {
+  margin: 0;
+}
+
+/* ------------------------------------------------------------- the step card */
+
+.step {
+  border-width: 2px;
+  border-color: var(--accent);
+}
+
+.step-kicker {
+  margin: 0 0 0.2rem;
+  color: var(--muted);
+  font-size: 0.95rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+}
+
+.step h1 {
+  margin: 0 0 0.4rem;
+  font-size: 1.7rem;
+}
+
+.step .help {
+  margin: 0 0 1rem;
+  font-size: 1.1rem;
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+  align-items: flex-start;
+}
+
+.actions .btn {
+  width: auto;
+  min-width: 15rem;
+  margin: 0;
+}
+
+.action {
+  display: grid;
+  gap: 0.35rem;
+}
+
+.why {
+  margin: 0;
+  max-width: 18rem;
+  color: var(--muted);
+  font-size: 0.95rem;
+}
+
+/* ------------------------------------------------------- the winner check card */
+
+.check {
+  margin: 0 0 1rem;
+  padding: 1rem 1.2rem;
+  background: var(--info-bg);
+  border: 2px solid var(--accent);
+  border-radius: var(--radius);
+}
+
+.check .kicker {
+  margin: 0;
+  color: var(--muted);
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  font-size: 0.95rem;
+}
+
+.check .who {
+  margin: 0.1rem 0;
+  font-size: 2.2rem;
+  font-weight: 800;
+  line-height: 1.15;
+  overflow-wrap: anywhere;
+}
+
+.check .where {
+  margin: 0 0 0.8rem;
+  font-size: 1.25rem;
+}
+
+.check .idlabel {
+  margin: 0;
+  font-weight: 700;
+}
+
+.empid {
+  font-family: ui-monospace, 'SFMono-Regular', Menlo, Consolas, 'Liberation Mono', monospace;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.08em;
+}
+
+.check .id {
+  margin: 0 0 0.4rem;
+  font-size: 3rem;
+  font-weight: 800;
+  line-height: 1.1;
+}
+
+.check .note {
+  margin: 0;
+  color: var(--muted);
+}
+
+/* ------------------------------------------------------------------ people */
+
+.search {
+  display: grid;
+  gap: 0.3rem;
+  margin: 0 0 0.9rem;
+}
+
+.search input {
+  max-width: 28rem;
+}
+
+.table-wrap {
+  overflow-x: auto;
+}
+
+table.people {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+table.people caption {
+  text-align: left;
+  color: var(--muted);
+  padding: 0 0 0.4rem;
+}
+
+table.people th,
+table.people td {
+  padding: 0.55rem 0.6rem;
+  text-align: left;
+  vertical-align: middle;
+  border-bottom: 1px solid var(--border);
+}
+
+table.people th {
+  color: var(--muted);
+  font-size: 0.9rem;
+  font-weight: 700;
+}
+
+table.people td.pos {
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+table.people .empid {
+  font-size: 1.05rem;
+  font-weight: 600;
+}
+
+table.people tr.gone td {
+  color: var(--muted);
+}
+
+table.people tr.gone .name {
+  text-decoration: line-through;
+}
+
+.pill {
+  display: inline-block;
+  padding: 0.1rem 0.6rem;
+  border: 1px solid var(--control-border);
+  border-radius: 999px;
+  font-size: 0.9rem;
+  white-space: nowrap;
+}
+
+.pill-win {
+  color: var(--success);
+  background: var(--success-bg);
+  border-color: var(--success);
+}
+
+.empty {
+  margin: 0.5rem 0;
+  color: var(--muted);
+}
+
+.btn-small {
+  width: auto;
+  min-height: 2.5rem;
+  margin: 0;
+  padding: 0.3rem 0.9rem;
+  font-size: 0.95rem;
+}
+
+/* ------------------------------------------------------- results and details */
+
+.results-columns {
+  display: grid;
+  gap: 1rem;
+  grid-template-columns: repeat(auto-fit, minmax(16rem, 1fr));
+}
+
+.results-columns h2 {
+  font-size: 1.1rem;
+}
+
+.plain-list {
+  margin: 0;
+  padding-left: 1.2rem;
+}
+
+.plain-list li {
+  margin: 0 0 0.3rem;
+}
+
+details.more > summary {
+  cursor: pointer;
+  min-height: 2.75rem;
+  padding: 0.5rem 0;
+  font-weight: 700;
+  font-size: 1.1rem;
+}
+
+details.more > summary:focus-visible {
+  outline: 3px solid var(--focus);
+  outline-offset: 2px;
+}
+
+.tool {
+  padding: 0.9rem 0;
+  border-top: 1px solid var(--border);
+}
+
+.tool:first-of-type {
+  border-top: 0;
+}
+
+.tool h3 {
+  margin: 0 0 0.3rem;
+  font-size: 1.1rem;
+}
+
+.tool p {
+  margin: 0 0 0.7rem;
+}
+
+.tool .btn,
+.tool .linkbtn {
+  width: auto;
+  min-width: 14rem;
+  margin: 0;
+}
+
+textarea {
+  display: block;
+  width: 100%;
+  min-height: 13rem;
+  margin: 0 0 0.85rem;
+  padding: 0.6rem 0.75rem;
+  font: inherit;
+  color: var(--text);
+  background: var(--surface);
+  border: 1.5px solid var(--control-border);
+  border-radius: 10px;
+}
+
+textarea:focus-visible {
+  outline: 3px solid var(--focus);
+  outline-offset: 2px;
+}
+
+.linkbtn {
+  display: inline-block;
+  min-height: 3rem;
+  padding: 0.75rem 1.25rem;
+  font-weight: 700;
+  text-align: center;
+  text-decoration: none;
+  color: var(--accent);
+  border: 1.5px solid var(--accent);
+  border-radius: 10px;
+}
+
+.linkbtn:focus-visible {
+  outline: 3px solid var(--focus);
+  outline-offset: 2px;
+}
+
+.linkbox {
+  margin: 0.4rem 0 0.7rem;
+  padding: 0.7rem 0.9rem;
+  background: var(--info-bg);
+  border-left: 4px solid var(--accent);
+  border-radius: 6px;
+  overflow-wrap: anywhere;
+  font-size: 0.95rem;
+}
+
+.activity {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: 0.95rem;
+}
+
+.activity li {
+  display: grid;
+  grid-template-columns: 4.5rem 1fr;
+  gap: 0.5rem;
+  padding: 0.25rem 0;
+  border-bottom: 1px solid var(--border);
+}
+
+.activity time {
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+/* ------------------------------------------------------------------ dialogs */
+
+dialog.dlg {
+  width: min(32rem, calc(100% - 2rem));
+  max-height: calc(100vh - 2rem);
+  overflow: auto;
+  padding: 1.25rem;
+  color: var(--text);
+  background: var(--surface);
+  border: 2px solid var(--control-border);
+  border-radius: var(--radius);
+}
+
+dialog.dlg::backdrop {
+  background: rgba(0, 0, 0, 0.6);
+}
+
+dialog.dlg h2 {
+  margin: 0 0 0.6rem;
+  font-size: 1.35rem;
+}
+
+dialog.dlg p {
+  margin: 0 0 0.8rem;
+}
+
+.dlg-fields {
+  margin: 0 0 1rem;
+}
+
+.dlg-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.6rem;
+  justify-content: flex-end;
+}
+
+.dlg-actions .btn {
+  width: auto;
+  min-width: 9rem;
+  margin: 0;
+}
+
+fieldset.choices {
+  margin: 0 0 0.9rem;
+  padding: 0;
+  border: 0;
+}
+
+fieldset.choices legend {
+  padding: 0;
+  margin: 0 0 0.4rem;
+  font-weight: 700;
+}
+
+.choice {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  min-height: 2.75rem;
+  margin: 0;
+  font-weight: 500;
+}
+
+.choice input {
+  flex: none;
+  width: 1.4rem;
+  min-height: 1.4rem;
+  height: 1.4rem;
+  margin: 0;
+}
+
+.checkline {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.6rem;
+  margin: 0 0 0.7rem;
+  font-weight: 500;
+}
+
+.checkline input {
+  flex: none;
+  width: 1.4rem;
+  min-height: 1.4rem;
+  height: 1.4rem;
+  margin: 0.15rem 0 0;
+}
+
+.idline {
+  padding: 0.5rem 0.8rem;
+  background: var(--info-bg);
+  border-radius: 6px;
+}
+
+/* ------------------------------------------------------- narrow screens: cards */
+
+@media (max-width: 40rem) {
+  table.people,
+  table.people tbody,
+  table.people tr,
+  table.people td {
+    display: block;
+    width: 100%;
+  }
+
+  table.people caption {
+    display: block;
+    width: 100%;
+  }
+
+  table.people thead {
+    position: absolute;
+    left: -9999px;
+  }
+
+  .action {
+    width: 100%;
+  }
+
+  table.people tr {
+    padding: 0.6rem 0;
+    border-bottom: 2px solid var(--border);
+  }
+
+  table.people td {
+    display: grid;
+    grid-template-columns: 7.5rem 1fr;
+    gap: 0.5rem;
+    padding: 0.2rem 0;
+    border: 0;
+  }
+
+  table.people td::before {
+    content: attr(data-label);
+    color: var(--muted);
+    font-size: 0.9rem;
+    font-weight: 700;
+  }
+
+  .actions .btn {
+    width: 100%;
+  }
+
+  .dlg-actions .btn {
+    flex: 1 1 100%;
+  }
+
+  .check .who {
+    font-size: 1.8rem;
+  }
+
+  .check .id {
+    font-size: 2.4rem;
+  }
+}
+
+.newlinks > div + div {
+  margin-top: 1.1rem;
+}
+
+.newlinks .linkbox {
+  margin-bottom: 0.6rem;
+}

@@ -1,6 +1,6 @@
 # Wheel Of Who? Technical Plan
 
-Status: milestones 1 (core rules), 2 (Durable Object adapter and Worker), 3 (QR encoder), 4 (join page) and 5 (wheel and projector screen) are built and tested. Milestones 6-8 are still to do. Decisions come from `docs/design-decisions.md`.
+Status: milestones 1 (core rules), 2 (Durable Object adapter and Worker), 3 (QR encoder), 4 (join page), 5 (wheel and projector screen) and 6 (host console) are built and tested. Milestones 7-8 are still to do. Decisions come from `docs/design-decisions.md`.
 
 Note: this plan was drafted in a sandbox without network access. Where it mentions limits of that sandbox, they do not apply when building on a normal machine (see sections 2, 10, 16 and 18).
 
@@ -222,7 +222,7 @@ wheel-of-who/
 
 ## 17. Build order
 
-1. Core rules and tests (done). 2. DO adapter and Worker (done). 3. QR encoder (done). 4. Join page (done). 5. Wheel and screen (done). 6. Host console. 7. Hardening, export and purge. 8. Rehearsal.
+1. Core rules and tests (done). 2. DO adapter and Worker (done). 3. QR encoder (done). 4. Join page (done). 5. Wheel and screen (done). 6. Host console (done). 7. Hardening, export and purge. 8. Rehearsal.
 
 ## 18. Deployment
 
@@ -358,3 +358,49 @@ Right column by phase: QR code and live count while registering; the locked list
 
 - Unit: `test/wheel.test.js` (landing on the right slice for every index at every size up to 300 and 20,000 random draws, easing, geometry, colour-blindness simulation, label fitting), `test/screen-logic.test.js` (clock alignment, spin playback, panels, results, log sentences), plus the contrast and source-rule suites extended to the new files.
 - Browser (`integration/screen.it.js`, real Chromium against the real Worker and Durable Object): the renderer alone with a unique colour per slice, reading the pixel under the pointer for 1 to 300 slices; every slice drawn and in order; labels never overflow and nothing is painted outside the wheel; slices animating in and out; then the page: the QR decoded off the screen with a phone following it, live names, the locked list and hash, a full draw with the pixel under the pointer matching the server's winner, a skewed clock, a screen joining mid-spin, hostile names, the log panel, a replaced link, 50 people on a 1080p screen, four screen sizes, and axe in every state. Set `WOW_SHOTS=<folder>` to save screenshots.
+
+## 23. Host console (as built in milestone 6)
+
+Files: `public/host.html`, `host.js` (page controller), `host-logic.js` (pure decisions, unit-tested), `host.css`, and `live.js` (a reconnecting WebSocket used by this page; the join and projector pages still carry their own copies, to be unified in milestone 7 with their existing tests as the safety net). The page is opened from the secret host link, which becomes an HttpOnly cookie and leaves the address bar.
+
+### Design: one thing at a time, in plain words
+
+The host is a volunteer who may not be comfortable with technology, so the page shows the current **step** ("Step 1 of 3: People are signing up"), a sentence saying what to do, and only the buttons that make sense now:
+
+| Step | Main button(s) |
+|---|---|
+| People are signing up | Lock the list (disabled with a reason until someone has signed up) |
+| The list is locked | Spin the wheel; Unlock so more people can join (only before the first spin) |
+| The wheel is spinning | nothing to press |
+| Check the winner's ID | Their ID matches: confirm the winner; Not here, or the ID does not match |
+| Drawing winners | Spin the wheel |
+| All done / deleted | none |
+
+Every action that cannot be undone asks first, in a dialog that says what will happen. Dangerous questions start with Cancel focused, Escape cancels, and focus returns to the button that opened the dialog. Messages are everyday sentences with no codes or jargon (a test scans every page state for technical words), they say what to do next, and a failed action says nothing was changed. Success messages belong to the moment they were written for and disappear when the situation moves on.
+
+### The winner check
+
+After a spin the winner appears on the host's screen at the same moment the wheel stops on the projector (the host page aligns its clock the same way, tested within 1.5 s). The card shows the full name, the division, and the **Employee ID in large monospace text** to compare with the physical card. Confirming asks again, naming the person and the number. A no-show needs a reason (presets, or the host's own words), which is shown on the projector and kept in the log. There is no Spin button while a draw is open, so there is no way to re-roll from the interface (the server refuses it as well).
+
+The server's pick is an index into the entrants still on the wheel **in wheel order**. The host's own entry list is in registration order, so the console sorts by slot; a unit test checks it names exactly the entrant the real core drew, for every possible pick.
+
+### What the host can do
+
+- **People.** A live list with Employee IDs as text, a search by name, division or any part of an ID (leading zeros optional), and wheel position once locked. Before lock, **Remove...** asks for a reason (presets or free text) and offers to block that phone from signing up again (ticked by default, for the ID-squatter case); the Employee ID becomes free for its real owner. After lock nobody can be removed from the list; a no-show is the only way off.
+- **Division list.** One division per line, editable until lock, with plain-words errors (a division with people in it cannot be dropped).
+- **Lock and unlock.** Lock explains that nobody else can join and that unlocking is possible until the first spin; unlock warns that the wheel will be shuffled again.
+- **Replace the links.** Asks first, shows the new projector and host links once (with Copy buttons) and keeps working: the page restarts its live connection with the new cookie. The old projector says its link is no longer valid.
+- **Download a copy.** A real file with everyone's name, Employee ID (as text) and division, the draws, and the log with its verification result.
+- **Download a copy and delete.** The banner "Names and Employee IDs are still stored. When the event is over, download a copy and then delete them" stays on screen in every phase until the data is gone (non-negotiable 12). The dialog walks through three steps: download the copy, tick "I downloaded and saved it", and type `DELETE` in capitals; the delete button stays disabled until both are done (lower case, extra spaces and "yes" are all refused). Afterwards the page, the projector and every phone say the event has ended and no name or ID is left on any of them.
+- **What has happened so far.** The log as sentences, with "the log is complete and unchanged".
+
+### Findings fixed along the way
+
+- **A deleted event was not shown.** Deleting restarts the audit log, so the snapshot version number goes backwards, and all three pages ignored "older" snapshots: the projector and phones would have kept showing the names. There was no test of deleting on those pages. `shouldApplySnapshot` now always accepts a snapshot of a deleted event, and the delete test checks the host, the projector and a signed-up phone.
+- **Focus lost after closing a dialog.** Disabling every button during a flow meant the button that opened a dialog could not take focus back. Buttons are now greyed out only while a request is in flight.
+- **A phone layout bug found by looking at a screenshot:** the table caption collapsed to one letter per line. Now it has a test.
+
+### Testing
+
+- Unit: `test/host-logic.test.js` (wheel order and the winner against the real core, search, the people list, steps, buttons, reasons, divisions, the delete safeguards, error wording), plus the contrast tests for the new danger and warning colours.
+- Browser (`integration/host.it.js`, real Chromium against the real Worker and Durable Object, 25 tests): first look and a bad link; live people and search; the phone layout; the whole squatter flow including Cancel, Escape and focus; blocking or not blocking the phone; the division list; lock, cancel and unlock; a full draw (spin, wait, compare the ID, confirm, no-show, finish); the double-click guard and the same-moment reveal as the projector; a page refresh mid-draw; replacing links; the download; every delete safeguard and the result on the projector and a phone; the banner in every phase; hostile names; jargon scan; reconnecting; keyboard use; and axe in every state, dialogs included, in both themes. Set `WOW_SHOTS=<folder>` to save screenshots.

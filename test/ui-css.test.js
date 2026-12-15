@@ -35,7 +35,8 @@ const UI = 3;
 const pairs = [
   ['text', 'bg', TEXT], ['text', 'surface', TEXT], ['muted', 'surface', TEXT], ['muted', 'bg', TEXT],
   ['accent', 'surface', TEXT], ['accent', 'bg', TEXT], ['on-accent', 'accent', TEXT],
-  ['danger', 'surface', TEXT], ['danger', 'danger-bg', TEXT],
+  ['danger', 'surface', TEXT], ['danger', 'danger-bg', TEXT], ['on-danger', 'danger', TEXT],
+  ['warn', 'warn-bg', TEXT], ['text', 'warn-bg', TEXT], ['warn', 'surface', 1],
   ['success', 'success-bg', TEXT], ['text', 'info-bg', TEXT], ['accent', 'info-bg', UI],
   ['toast-text', 'toast-bg', TEXT],
   ['control-border', 'surface', UI], ['focus', 'surface', UI], ['focus', 'bg', UI],

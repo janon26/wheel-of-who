@@ -9,7 +9,7 @@
 // All text from the server goes in with textContent or a text node. The wheel
 // labels are drawn on a canvas, which cannot execute anything.
 
-import { backoffDelay, shouldApply } from './join-logic.js';
+import { backoffDelay, shouldApplySnapshot } from './join-logic.js';
 import { dot, h } from './dom.js';
 import { encode, toSvgElement } from './qr.js';
 import { createWheel } from './wheel.js';
@@ -383,7 +383,7 @@ function render() {
 }
 
 function applySnapshot(m) {
-  if (!shouldApply(version, m.v)) return;
+  if (!shouldApplySnapshot(version, m)) return;
   if (!clock.synced && Number.isFinite(m.serverTime)) clock.seed(m.serverTime, Date.now()); // a rough guess until a ping answers
   view = m.view;
   version = m.v;

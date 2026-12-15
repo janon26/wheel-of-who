@@ -11,6 +11,7 @@ import {
   scanMessage,
   screenFor,
   shouldApply,
+  shouldApplySnapshot,
   statusFor,
   youWon,
 } from '../public/join-logic.js';
@@ -185,6 +186,17 @@ describe('connection helpers', () => {
     assert.equal(shouldApply(5, 4), false, 'an older snapshot never overwrites a newer one');
     assert.equal(shouldApply(5, undefined), false);
     assert.equal(shouldApply(5, '6'), false);
+  });
+
+  test('a snapshot of a DELETED event is always shown, even though deleting restarts the log and the version goes backwards', () => {
+    const purged = { v: 1, view: { phase: 'PURGED' } };
+    assert.equal(shouldApplySnapshot(57, purged), true);
+    assert.equal(shouldApplySnapshot(null, purged), true);
+    assert.equal(shouldApplySnapshot(57, { v: 1, view: { phase: 'LOCKED' } }), false, 'an ordinary older snapshot is still ignored');
+    assert.equal(shouldApplySnapshot(5, { v: 5, view: { phase: 'LOCKED' } }), true);
+    assert.equal(shouldApplySnapshot(5, { v: 6, view: { phase: 'LOCKED' } }), true);
+    assert.equal(shouldApplySnapshot(5, {}), false);
+    assert.equal(shouldApplySnapshot(5, null), false);
   });
 
   test('reconnect delay doubles from 1 s to a 15 s cap, with +-20% jitter', () => {

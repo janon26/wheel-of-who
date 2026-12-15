@@ -14,7 +14,7 @@ import {
   precheck,
   scanMessage,
   screenFor,
-  shouldApply,
+  shouldApplySnapshot,
   statusFor,
   youWon,
 } from './join-logic.js';
@@ -451,7 +451,7 @@ function connect() {
     } catch {
       return;
     }
-    if (m.t === 'snapshot' && shouldApply(version, m.v)) setView(m.view, m.v);
+    if (m.t === 'snapshot' && shouldApplySnapshot(version, m)) setView(m.view, m.v);
     else if (m.t === 'pong') awaitingPongSince = null;
     else if (m.t === 'purged') refresh();
   });
