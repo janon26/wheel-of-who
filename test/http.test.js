@@ -100,3 +100,17 @@ describe('rate limiter', () => {
     assert.equal(l.hit('k3', 2001).ok, true);
   });
 });
+
+describe('static asset headers', () => {
+  test('public/_headers carries the same CSP and security headers as the Worker', async () => {
+    const { readFileSync } = await import('node:fs');
+    const text = readFileSync(new URL('../public/_headers', import.meta.url), 'utf8');
+    const rules = text.split('\n').filter((l) => l.trim() && !l.trim().startsWith('#'));
+    assert.equal(rules[0], '/*');
+    const headers = Object.fromEntries(rules.slice(1).map((l) => [l.slice(0, l.indexOf(':')).trim(), l.slice(l.indexOf(':') + 1).trim()]));
+    assert.equal(headers['Content-Security-Policy'], CSP, 'keep _headers and src/http.js in step');
+    assert.equal(headers['X-Content-Type-Options'], 'nosniff');
+    assert.equal(headers['Referrer-Policy'], 'no-referrer');
+    assert.equal(headers['X-Frame-Options'], 'DENY');
+  });
+});

@@ -1,6 +1,6 @@
 # Wheel Of Who? Technical Plan
 
-Status: milestones 1 (core rules, `src/core/`) and 2 (Durable Object adapter and Worker) are built and tested. Milestones 3-8 are still to do. Decisions come from `docs/design-decisions.md`.
+Status: milestones 1 (core rules, `src/core/`), 2 (Durable Object adapter and Worker) and 3 (QR encoder, `public/qr.js`) are built and tested. Milestones 4-8 are still to do. Decisions come from `docs/design-decisions.md`.
 
 Note: this plan was drafted in a sandbox without network access. Where it mentions limits of that sandbox, they do not apply when building on a normal machine (see sections 2, 10, 16 and 18).
 
@@ -151,6 +151,14 @@ pick index i via rejection sampling:
 - Byte mode, error correction level M, versions 1-10 (a ~70-char URL fits in version 4-5), all 8 masks scored by the standard penalty rules. Output is an SVG or canvas bitmap with a 4-module quiet zone.
 - Verified in testing by decoding the output with an independent decoder (a dev-only dependency such as `jsQR`, or OpenCV's QRCodeDetector if available) over many sample URLs and every version/mask, plus a real phone camera check on the projector.
 
+As built (milestone 3), in `public/qr.js`, a dependency-free ES module used by the projector page and by the tests:
+
+- `encode(text, { version?, mask? })` returns `{ version, size, mask, modules, get(x, y) }`. By default it picks the smallest version that fits the UTF-8 bytes and the lowest-penalty mask (ties go to the lowest mask number). It throws a `RangeError` above 213 bytes. A realistic joining URL (`https://<host>/j/<12 chars>?t=<22 chars>`, about 80 bytes) is version 5, a 37x37 symbol.
+- Rendering helpers: `toSvgElement(document, qr)` builds the `<svg>` with DOM calls only (no `innerHTML`, presentation attributes instead of inline styles, so the strict CSP is satisfied); `toSvgPath` returns the path data; `drawCanvas(ctx, qr, { size })` uses a whole number of pixels per module so edges stay sharp and returns the canvas size to use. All three include the 4-module quiet zone.
+- Penalty scoring follows ISO 18004: N1 runs, N2 2x2 blocks, N3 finder-like patterns (the quiet zone counts as light), N4 dark proportion in 5% steps.
+- Verified three ways, none of which depend on the encoder being right about itself: (1) decoded with `jsQR` for every version x every mask (80 symbols, filled to capacity and lightly filled), 300 realistic URLs, 300 random texts including non-ASCII, at 3 px per module with a 2-module quiet zone, and with damaged modules; (2) compared module for module with the `qrcode` package as a reference encoder for every version x mask x three payload sizes (240 symbols), which also proves the Reed-Solomon blocks and interleaving for every block structure; (3) known values: the codeword and capacity tables, the published Reed-Solomon worked example, all 8 format strings and the 4 version codes. Both libraries are dev-only.
+- Not verifiable here: scanning from a real projector with real phone cameras. `npm run qr` prints a code in the terminal for a quick check with a phone, and the rehearsal (milestone 8) does the real one. Make the projected code large (at least 8-10 px per module on a 1080p screen, i.e. about 400 px or more for version 5) with the white quiet zone intact, on a plain light background.
+
 ## 11. Free-tier budget (from Cloudflare's current docs, Dec 2026)
 
 | Resource | Free limit | Our usage (50 people, 2h) |
@@ -214,7 +222,7 @@ wheel-of-who/
 
 ## 17. Build order
 
-1. Core rules and tests (done). 2. DO adapter and Worker (done). 3. QR encoder. 4. Join page. 5. Wheel and screen. 6. Host console. 7. Hardening, export and purge. 8. Rehearsal.
+1. Core rules and tests (done). 2. DO adapter and Worker (done). 3. QR encoder (done). 4. Join page. 5. Wheel and screen. 6. Host console. 7. Hardening, export and purge. 8. Rehearsal.
 
 ## 18. Deployment
 
@@ -273,3 +281,4 @@ REGISTRATION: mint a new QR token every 30 s. DRAWN: wake at the end of the anim
 - **Purge** drops all rows (`storage.deleteAll()`), recreates the schema, and writes a tombstone: the event row (phase `PURGED`) and a single `purged` audit record with counts only.
 - **Database guarantees**, in addition to the core's checks: `emp_id` must be 8 ASCII digits stored as text (CHECK); partial unique indexes give one live entry per Employee ID and per device (a removed entry releases both); the audit table rejects UPDATE and DELETE through triggers.
 - **Rate limits** (in memory, per Durable Object; they reset if the object is evicted, the hard caps live in the data): 10 registration or edit attempts per minute per device, 300 per IP, 120 scans per IP, 30 failed secret-link attempts per IP.
+- **Static asset headers (added in milestone 3).** Files served straight from Workers Assets (`/qr.js`, `/ui.css`, the page files) never pass through the Worker, so they would have had no `nosniff` and no CSP. `public/_headers` applies the same security headers and the same strict CSP to every static file, and a unit test fails if its CSP drifts from `src/http.js`. Integration tests check `/qr.js` (served as JavaScript) and direct hits on `/join`, `/host` and `/screen`.

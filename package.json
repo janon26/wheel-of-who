@@ -10,9 +10,12 @@
   "scripts": {
     "test": "node --test",
     "dev": "wrangler dev",
-    "test:integration": "node --test --test-concurrency=3 \"integration/*.it.js\""
+    "test:integration": "node --test --test-concurrency=3 \"integration/*.it.js\"",
+    "qr": "node scripts/qr-preview.js"
   },
   "devDependencies": {
+    "jsqr": "^1.4.0",
+    "qrcode": "^1.5.4",
     "wrangler": "^4.173.1",
     "ws": "^8.23.2"
   }

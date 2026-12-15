@@ -121,6 +121,19 @@ describe('creating an event and the secret links', () => {
       assert.equal(r.headers.get('cache-control'), 'no-store');
     }
     assert.equal((await c.get('/ui.css')).status, 200);
+    // The QR encoder is a same-origin ES module: it must be served as JavaScript for script-src 'self'.
+    const qrJs = await c.get('/qr.js');
+    assert.equal(qrJs.status, 200);
+    assert.match(qrJs.headers.get('content-type'), /javascript/);
+    assert.equal(qrJs.headers.get('x-content-type-options'), 'nosniff');
+    assert.match(qrJs.text, /export function encode\(/);
+    assert.match(qrJs.headers.get('content-security-policy'), /script-src 'self'/);
+    // A direct hit on a static page (bypassing /h, /s, /j) is covered as well.
+    for (const direct of ['/join', '/host', '/screen']) {
+      const r = await c.get(direct);
+      assert.equal(r.status, 200, direct);
+      assert.match(r.headers.get('content-security-policy'), /default-src 'none'/, direct);
+    }
     assert.equal((await c.get('/nothing-here.js')).status, 404);
   });
 

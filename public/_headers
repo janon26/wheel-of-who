@@ -1,0 +1,9 @@
+# Applied by Workers Assets to every static file (qr.js, ui.css, the page files).
+# Pages reached through /h, /s and /j also get these from the Worker; this file covers
+# direct hits on the static files so no response is ever served without them.
+# The Content-Security-Policy value must stay identical to CSP in src/http.js (a test checks).
+/*
+  X-Content-Type-Options: nosniff
+  Referrer-Policy: no-referrer
+  X-Frame-Options: DENY
+  Content-Security-Policy: default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'
