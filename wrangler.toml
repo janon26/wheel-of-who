@@ -1,0 +1,27 @@
+name = "wheel-of-who"
+main = "src/worker.js"
+compatibility_date = "2026-12-01"
+
+# Secrets (never put values here):
+#   MASTER_SECRET  derives the host and projector links (HMAC)
+#   CREATE_KEY     gates /new
+# Local dev: put them in .dev.vars (git-ignored, see .dev.vars.example).
+# Production: `npx wrangler secret put MASTER_SECRET` and `... CREATE_KEY`.
+
+# One Durable Object per event: the single source of truth (SQLite, WebSockets, alarms).
+[[durable_objects.bindings]]
+name = "EVENT"
+class_name = "EventDO"
+
+# SQLite-backed Durable Objects are the only kind the free plan supports.
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["EventDO"]
+
+# Static frontend (vanilla HTML/JS/canvas, no build step).
+# Only the secret-link and API routes go through the Worker first; plain
+# assets (wheel.js, qr.js, ui.css) are served directly.
+[assets]
+directory = "./public"
+binding = "ASSETS"
+run_worker_first = ["/new", "/h/*", "/s/*", "/j/*", "/api/*"]

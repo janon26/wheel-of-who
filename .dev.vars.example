@@ -1,0 +1,4 @@
+# Copy to .dev.vars (git-ignored) and fill in long random values for local development.
+# Production values are set with `npx wrangler secret put <NAME>`, never committed.
+MASTER_SECRET=
+CREATE_KEY=

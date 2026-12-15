@@ -1,0 +1,17 @@
+{
+  "name": "wheel-of-who",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Wheel Of Who? A fair, auditable wheel-of-names for a room of ~50 people, on Cloudflare Workers + Durable Objects.",
+  "type": "module",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "test": "node --test",
+    "dev": "wrangler dev"
+  },
+  "devDependencies": {
+    "wrangler": "^4.173.1"
+  }
+}

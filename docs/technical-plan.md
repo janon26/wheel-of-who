@@ -1,0 +1,227 @@
+# Wheel Of Who? Technical Plan
+
+Status: milestone 1 (core rules and tests, `src/core/`) is built and tested. Milestones 2-8 are still to do. Decisions come from `docs/design-decisions.md`.
+
+Note: this plan was drafted in a sandbox without network access. Where it mentions limits of that sandbox, they do not apply when building on a normal machine (see sections 2, 10, 16 and 18).
+
+## 1. What we're building
+
+A wheel-of-names clone for ~50 people in one room.
+- The projector shows the wheel and a QR code that changes every 30s.
+- Phones scan it and register (Name, Employee ID, Division).
+- A volunteer pharmacist (the host) locks the list, spins, checks the winner's physical ID, and either confirms or marks a no-show.
+- Past winners drop off the wheel.
+- Everything is logged.
+- Everything runs on free tiers.
+
+## 2. Architecture
+
+```
+ Phone (join page) ─┐
+ Projector (screen) ─┼─ HTTPS / WebSocket ─► Cloudflare Worker ─► Durable Object "Event" (1 per event)
+ Host console ──────┘                         (router, auth)        SQLite storage + alarms
+```
+
+- **Worker** (`worker.js`): routing, link-secret checks, serves static files (Workers Static Assets), forwards each request to the right Event Durable Object. It holds no state.
+- **Durable Object, one per event** (`event-do.js`): the single source of truth. A single-threaded object means there are no race conditions on "is this ID taken?", "is the list locked?", or "who is the winner?". It uses the **WebSocket Hibernation API** (`ctx.acceptWebSocket`), so idle sockets cost no duration.
+- **Storage:** the DO's built-in SQLite. Free plan supports only SQLite-backed DOs, which is what we want.
+- **Pure core** (`core/*.js`): all rules (state machine, RNG, labels, hash chain, validation) are plain JS with no Cloudflare imports. The DO is a thin adapter. This lets the rules be unit-tested in plain Node. The core is fully synchronous, including SHA-256 (a small pure-JS implementation checked against NIST vectors and `node:crypto`), so the adapter can read state, apply a transition and write the result with no `await` in between and no other request can interleave. Transitions never mutate their input: each returns `{ ok, state, events }` or `{ ok: false, error }`, and the adapter persists the new state and appends the events to the hash chain in one step.
+- **Frontend:** vanilla HTML/JS/canvas. No framework, no build step, no runtime npm dependencies. The QR encoder is written in-house so the deployed pages stay dependency-free. Test tooling (wrangler, a QR decoder, Playwright) may be dev dependencies only.
+
+## 3. Links and secrets
+
+| Link | Who | Notes |
+|---|---|---|
+| `/new` | Whoever deploys | Gated by `CREATE_KEY` (a Worker secret). Creates the event and shows the two links below. |
+| `/h/<eventId>/<hostToken>` | Host (volunteer) | The secret link. Controls lock, spin, resolve, delete. |
+| `/s/<eventId>/<screenToken>` | Projector | Also secret. If it were public, anyone could read the live QR from home and defeat the presence check. |
+| `/j/<eventId>?t=<qrToken>` | Everyone, via QR | Valid only while the token is fresh. |
+
+- `hostToken = HMAC-SHA256(MASTER_SECRET, eventId + ":host:" + epoch)`, base64url. The same construction is used for `screenToken`. Nothing is stored, and tokens are compared in constant time.
+- The host link is exchanged on first load for an HttpOnly, SameSite=Strict cookie, then stripped from the address bar with `history.replaceState`. This keeps it out of screenshots and browser history.
+- "Rotate host link" in the console bumps `epoch`, which invalidates the old link. This covers the case where the volunteer forwards it by mistake.
+- Secrets to set once: `MASTER_SECRET`, `CREATE_KEY`.
+
+## 4. Event state machine
+
+```
+REGISTRATION ──lock──► LOCKED ──spin──► DRAWN ──confirm──► LOCKED (winner removed from the pool)
+     ▲                    │                │
+     └──unlock (only if   │                └──no-show(reason)──► LOCKED (entrant removed, spin enabled again)
+        no draw yet)      └──── pool empty ────► FINISHED
+```
+
+Rules:
+- Spin is allowed only in `LOCKED`, with at least 1 entrant in the pool.
+- While `DRAWN`, spin is disabled until the host resolves it. **The host cannot re-roll until a preferred name comes up.** Every spin ends in a confirmed winner or a logged no-show with a reason, and it is visible on screen.
+- Unlock is allowed only before the first draw, and the log records it on screen. After the first draw nobody can be added.
+- Host removal of an entrant is allowed before lock (squatter case) and after lock only as a no-show resolution.
+
+## 5. Data model (SQLite inside the DO)
+
+```sql
+event(id, name, state, epoch, divisions_json, locked_at, list_hash, draw_count)
+entry(id TEXT PK /*random uuid*/, name, display_label, division, emp_id TEXT UNIQUE /*8-digit string*/,
+      device_id, created_at, slot INT /*shuffled order, set at lock*/,
+      status TEXT /*active|removed|winner*/, removed_reason)
+device_ban(device_id PK)
+draw(n PK, entry_id, pool_size, pool_hash, params_json, drawn_at, resolution /*confirmed|no_show*/, reason, resolved_at)
+audit(seq PK, ts, type, payload_json, prev_hash, hash)   -- append-only, hash-chained
+token(token PK, issued_at, expires_at)                    -- current + previous QR token only
+```
+
+- `emp_id` is stored as **text**, exactly 8 digits, and is never converted to a number. This keeps leading zeros (`00002991` stays `00002991`). Uniqueness is enforced with a **partial unique index** (`CREATE UNIQUE INDEX ... ON entry(emp_id) WHERE status != 'removed'`), not a plain `UNIQUE`: a removed squatter must free the ID for its real owner. The core applies the same rule (removed entries do not count).
+- `divisions_json` is seeded at event creation with the 7 Pharmacy divisions (see section 6) and is editable by the host until lock.
+- The ID format is fixed in code (`^[0-9]{8}$`). There is no `id_pattern` column and no per-event setting.
+
+## 6. Rotating QR and the sign-up flow
+
+1. An alarm runs every **30s** while the event is in `REGISTRATION`. It mints a random 128-bit token and keeps the current and previous ones. A scan is therefore valid for **30-60s**, which covers the latency of "scan just before refresh".
+2. The screen receives each new token over WebSocket and redraws the QR. The URL is `/j/<eventId>?t=<token>`.
+3. A phone opening that URL does `GET /j/...?t=`. The server checks the token and sets a **short-lived signed ticket cookie** (5 min, bound to the device id), then redirects to `/j/<eventId>` without the token. Scan-time freshness is what matters, so a slow typist doesn't get "token expired" mid-form.
+4. The form submits `POST /api/register` with the ticket. On success the phone shows "You're in as <label>". Re-scanning the same device shows its existing entry.
+5. A device can edit its own entry until lock (typo fixes). Edits are logged. One device means one entry.
+
+Divisions (dropdown, in this order, default for every new event):
+1. CSSR
+2. Inpatient
+3. Outpatient
+4. OR
+5. MedExpress
+6. Clinical Pharmacy
+7. Warehouse
+
+Validation:
+- Name: NFC-normalize, strip control and bidi characters, collapse spaces, 1-60 characters (counted in code points). A name containing a run of 8 or more digits is rejected (`name_looks_like_id`): it is almost certainly an Employee ID typed into the wrong box, and names are public.
+- Employee ID: surrounding whitespace is trimmed, then it must match `^[0-9]{8}$` exactly. Leading zeros are kept as typed. The phone field is `type="text" inputmode="numeric" maxlength="8"`. A `type="number"` field would silently drop the leading zeros, so it is not used. Pasted full-width digits and spaces inside the number are rejected, not "fixed".
+- Division must be exactly one of the event's dropdown values. The server rejects anything else, so the list can't be bypassed from the phone.
+- Request body ≤ 2 KB.
+- Rate limits are in the DO: loose per-IP (everyone shares the room's NAT), strict per device and per ticket, plus a hard cap of 300 entries.
+- If the ID is already taken: "That ID is already registered. Please see the host." The host resolves it at the door.
+- If the host removes a squatter, that **device is banned** from re-registering. The ID is freed for the real owner. The ban is the default and can be switched off per removal (`ban: false`), for example for an accidental duplicate.
+
+Honest limits:
+- Someone in the room can relay a photo of the QR to a person elsewhere within the 60s window. The physical ID check on the winner is the backstop for this.
+- 8-digit IDs are short and many are low numbers, so they are easy to guess. The ID is a uniqueness key and not proof of who someone is. The physical ID check is what actually proves identity.
+
+## 7. Fair draw
+
+Server-side, in the DO, on host command:
+
+```
+pool = entries where status='active'            // locked list minus winners and removed
+n = pool.length
+pick index i via rejection sampling:
+    buf = Uint32Array(1)
+    limit = floor(2^32 / n) * n
+    do { crypto.getRandomValues(buf) } while (buf[0] >= limit)
+    i = buf[0] % n
+```
+
+- Rejection sampling removes modulo bias, so every entrant gets exactly 1/n.
+- The pick is stored in `draw` before any animation exists. The animation cannot influence it.
+- For the animation the server also generates, from the same RNG, `u ∈ [0.1, 0.9]` (where in the slice the pointer lands) and `spins ∈ [5, 8]`.
+- Fairness across re-draws: a no-show removes one entrant and the next draw is uniform over the rest, so everyone left stays on equal odds. Registering a fake or duplicate ID can't raise anyone's odds, because a fake that comes up fails the ID check and is removed.
+
+## 8. Wheel rendering ("wheel of names" style, readable at 50)
+
+- HTML canvas, devicePixelRatio-aware, full-height on the projector.
+- n **equal** slices of 360°/n. No empty slices and no gaps, whatever n is. Slice order is **shuffled once at lock** with the same crypto RNG and then frozen.
+- Slice color by Division (7 divisions, 7 colors), with a legend. Colors come from a colorblind-safe palette.
+- Labels run radially. Font size is `min(28px, arc length at label radius × 0.8)` and text is truncated with an ellipsis by `measureText`. At 50 slices that's ≈7.2° per slice, which gives ~25px text on a 1080p screen. Above ~100 entries the wheel labels only the slices near the pointer.
+- Labels: `First L.`, extended letter by letter until unique, then `(2)` for identical full names. They update live before lock and are **frozen at lock**. Slices show the label because space is tight.
+- The winner card shows the **full name + Division** (large), and the entrant and winner lists show full names next to labels. The employee ID never appears on the screen.
+- Spin: ease-out quart over 8s. The final rotation is `-(slot + u) * 2π/n + spins * 2π`. The pointer is at the top.
+- Sync: the server sends `draw_start { n, winnerSlot, u, spins, durationMs, startAt }` to **screen and host only**. Clocks are aligned by a ping/pong offset. A screen that reconnects mid-spin resumes at the right phase from the state snapshot.
+- Phones get nothing about the winner until a server alarm broadcasts `reveal` at the end of the animation.
+- Winner removal: after confirm, the wheel re-renders with n-1 slices (short transition). Slice order and colors don't reshuffle.
+
+## 9. Audit log
+
+- Append-only, hash-chained: `hash = SHA-256(prev_hash || canonical_json(event))`.
+- Events: `event_created`, `registered`, `edited`, `removed(reason)`, `device_banned`, `locked(list_hash)`, `unlocked`, `draw(n, pool_size, winner_entry)`, `resolved(confirmed | no_show(reason))`, `divisions_changed`, `host_link_rotated`, `purged`.
+- Payloads carry `entry_id`, `name`, `label` and `division`, never an Employee ID. The chain refuses any payload with an ID-like key (`empId`, `emp_id`, `employeeId`, at any depth). Each record's hash covers `{seq, ts, type, payload}`.
+- On screen: a toggleable panel (key `L`) shows the log, and the footer always shows the short chain head and the locked-list hash.
+- `list_hash` = SHA-256 over the ordered `(entry_id, name, label, division)` of the locked list, i.e. exactly what the room sees. **IDs are excluded**, because 8-digit IDs could be brute-forced from a hash.
+- Host export (JSON/CSV) includes IDs. The public view never does. In the CSV, write the ID so spreadsheet apps keep the leading zeros (for example `="00002991"`, or import-as-text instructions); otherwise Excel turns `00002991` into `2991`. The JSON export keeps it as a string.
+- Honest limit: the host's server can't be cryptographically distrusted, since the log is on the same system. This gives *visibility and tamper-evidence for what the room saw*, not mathematical proof. Commit-reveal seeding (rejected earlier) is the upgrade path if that is ever needed.
+
+## 10. QR encoder (in-house)
+
+- Byte mode, error correction level M, versions 1-10 (a ~70-char URL fits in version 4-5), all 8 masks scored by the standard penalty rules. Output is an SVG or canvas bitmap with a 4-module quiet zone.
+- Verified in testing by decoding the output with an independent decoder (a dev-only dependency such as `jsQR`, or OpenCV's QRCodeDetector if available) over many sample URLs and every version/mask, plus a real phone camera check on the projector.
+
+## 11. Free-tier budget (from Cloudflare's current docs, Dec 2026)
+
+| Resource | Free limit | Our usage (50 people, 2h) |
+|---|---|---|
+| DO requests | 100,000/day | ~300-1,000 |
+| DO duration | 13,000 GB-s/day | ~900 GB-s at worst (hibernation makes it far less) |
+| SQL storage | 5 GB total | a few KB |
+
+- Alarms: 2 per minute, only during `REGISTRATION`, so ~240 for an event.
+- Incoming WebSocket messages are billed at a 20:1 ratio. Outgoing messages are free.
+- Going over a free limit makes operations fail with an error rather than bill you. We're far from every limit.
+- Verify these numbers again before the event, since Cloudflare changes them.
+
+## 12. Threat table
+
+| Threat | Mitigation | Residual risk |
+|---|---|---|
+| Register twice | UNIQUE emp_id, one entry per device | A person with two valid IDs. Physical ID check catches it. |
+| Squat a coworker's ID (easy, since IDs are 8 digits and guessable) | Host resolves at the door, removes the squatter, bans the device | Needs the host to be at the door |
+| Join from outside the room | Rotating QR, secret screen link | A photo relayed within 60s. Winner's physical ID check. |
+| Join after lock / mid-draw | State machine rejects, no unlock after first draw | None |
+| Host re-rolls until a favorite wins | Spin disabled until the draw is resolved. No-shows need a reason and are shown on screen. | A host could lie about a no-show. It is on the public log. |
+| Result tampering via the animation | Server picks first, animation is derived | None |
+| XSS via names | Names inserted with `textContent` only, strict CSP, control/bidi stripped | None |
+| Flooding | Caps and rate limits in the DO | A bigger flood could hit the free daily limit, so the host would fall back to the runbook |
+| Host link leaks | Cookie exchange, URL stripped, one-click rotate | Anyone who gets the link before rotation |
+
+## 13. Data deletion (manual, as chosen)
+
+- Host console has **Export, then Delete all event data** (typed confirmation). It runs `storage.deleteAll()` and clears alarms.
+- A persistent banner in the console says "Names and Employee IDs are still stored on Cloudflare" until it is done.
+- Alternative: delete the Durable Object namespace in the Cloudflare dashboard.
+- Reminder: because deletion is manual, forgetting it leaves IDs stored indefinitely.
+
+## 14. Failure runbook
+
+- Screen or phone drops: auto-reconnect with backoff, then a full state snapshot (with a version number) resyncs it.
+- DO restart: all state is in SQLite, so nothing is lost.
+- Venue network down: before locking, screenshot or export the entrant list. As a last resort, a plain-Node fallback script can draw from the exported list with the same RNG.
+
+## 15. Repo layout
+
+```
+wheel-of-who/
+  wrangler.toml            # DO binding, SQLite migration, static assets
+  src/worker.js            # router, token checks
+  src/event-do.js          # DO adapter: WS hibernation, SQLite, alarms
+  src/core/                # state.js rng.js labels.js chain.js validate.js (pure, tested)
+  public/                  # screen.html join.html host.html wheel.js qr.js ui.css
+  test/                    # node:test suites
+```
+
+## 16. Testing plan
+
+1. **Unit (node:test):** RNG (rejection sampling bound, chi-square uniformity over 1M draws for n=7 and n=50), state-machine transitions (every illegal move rejected), label disambiguation, hash-chain verify and tamper detection, validation (accepts `00002991`; rejects 7 or 9 digits, letters, spaces inside, and a division not in the list; leading zeros are preserved end to end), token window (30-60s).
+2. **QR:** encode ~200 URLs, decode with an independent decoder, all versions and masks.
+3. **Wheel (headless Chrome via Playwright):** for n = 2, 7, 50, 100, render the final frame and check the slice under the pointer is the server's winner. Check there are no empty slices and that labels don't overflow.
+4. **Integration:** run the DO adapter under `wrangler dev` (or Miniflare / `@cloudflare/vitest-pool-workers`) with several simulated phones, a screen and a host: register, lock, draw, no-show, re-draw, confirm, purge.
+5. **Rehearsal:** a dry run with ~10 real phones before the actual event.
+
+## 17. Build order
+
+1. Core rules and tests (done). 2. DO adapter and Worker. 3. QR encoder. 4. Join page. 5. Wheel and screen. 6. Host console. 7. Hardening, export and purge. 8. Rehearsal.
+
+## 18. Deployment
+
+- Free Cloudflare account, then `npx wrangler login`, `npx wrangler secret put MASTER_SECRET`, `npx wrangler secret put CREATE_KEY`, `npx wrangler deploy`.
+- These are run by the user, not by the coding assistant. Secrets are typed by the user and never pasted into chat or committed. Local development uses a git-ignored `.dev.vars`.
+
+## 19. Open items
+
+1. One deployment serving many events (the plan's default, assumed but not yet confirmed) or a fresh deploy per event.
+
+Resolved: the division list (7 divisions, section 6) and the Employee ID format (8 digits, section 6).

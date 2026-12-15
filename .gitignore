@@ -1,0 +1,19 @@
+node_modules/
+
+# Local secrets (MASTER_SECRET, CREATE_KEY). Never commit these.
+.dev.vars
+.dev.vars.*
+!.dev.vars.example
+.env
+.env.*
+
+# Wrangler / build output
+.wrangler/
+dist/
+coverage/
+
+# Logs and OS noise
+*.log
+npm-debug.log*
+.DS_Store
+Thumbs.db
