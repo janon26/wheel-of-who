@@ -57,3 +57,35 @@ for (const [name, theme] of [['light', light], ['dark', dark]]) {
     }
   });
 }
+
+// ------------------------------------------------------------ projector page
+
+describe('projector (screen.css) colour tokens', () => {
+  const screenCss = readFileSync(new URL('../public/screen.css', import.meta.url), 'utf8');
+  const start = screenCss.indexOf('body.screen {');
+  assert.ok(start >= 0, 'body.screen block not found');
+  const block = screenCss.slice(start, screenCss.indexOf('}', start));
+  const screen = {};
+  for (const m of block.matchAll(/--([a-z0-9-]+):\s*(#[0-9a-fA-F]{6})\s*;/g)) screen[m[1]] = m[2];
+
+  const screenPairs = [
+    ['text', 'bg', TEXT], ['text', 'surface', TEXT], ['text', 'surface-2', TEXT],
+    ['muted', 'bg', TEXT], ['muted', 'surface', TEXT],
+    ['accent', 'surface', TEXT], ['on-accent', 'accent', TEXT],
+    ['danger', 'danger-bg', TEXT], ['danger', 'bg', TEXT],
+    ['toast-text', 'toast-bg', TEXT],
+    // Borders that carry meaning (the revealed / confirmed / no-show card outlines) need 3:1.
+    ['gold', 'surface', UI], ['success', 'surface', UI], ['danger', 'surface', UI],
+  ];
+
+  test('every token the projector uses is defined', () => {
+    for (const [a, b] of screenPairs) assert.ok(screen[a] && screen[b], `${a} / ${b}`);
+  });
+
+  for (const [fg, bg, min] of screenPairs) {
+    test(`projector: ${fg} on ${bg} is at least ${min}:1`, () => {
+      const ratio = contrast(screen[fg], screen[bg]);
+      assert.ok(ratio >= min, `${fg} ${screen[fg]} on ${bg} ${screen[bg]} is ${ratio.toFixed(2)}:1`);
+    });
+  }
+});

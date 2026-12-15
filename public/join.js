@@ -18,27 +18,11 @@ import {
   statusFor,
   youWon,
 } from './join-logic.js';
+import { h } from './dom.js';
 
 const app = document.getElementById('app');
 const eventNameEl = document.getElementById('event-name');
 const connectionEl = document.getElementById('connection');
-
-// ------------------------------------------------------------------ DOM helper
-
-/** Build an element. Strings become text nodes. `style` is refused on purpose (CSP). */
-function h(tag, props = {}, ...children) {
-  const node = document.createElement(tag);
-  for (const [key, value] of Object.entries(props)) {
-    if (value === undefined || value === null || value === false) continue;
-    if (key === 'style') throw new Error('inline styles are not allowed; use a class');
-    if (key === 'class') node.className = value;
-    else if (key === 'text') node.textContent = value;
-    else if (key.startsWith('on')) node.addEventListener(key.slice(2), value);
-    else node.setAttribute(key, value === true ? '' : String(value));
-  }
-  for (const child of children.flat()) if (child !== null && child !== undefined && child !== false) node.append(child);
-  return node;
-}
 
 // ------------------------------------------------------------------- state
 

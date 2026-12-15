@@ -1,6 +1,6 @@
 # Wheel Of Who? Technical Plan
 
-Status: milestones 1 (core rules), 2 (Durable Object adapter and Worker), 3 (QR encoder) and 4 (join page) are built and tested. Milestones 5-8 are still to do. Decisions come from `docs/design-decisions.md`.
+Status: milestones 1 (core rules), 2 (Durable Object adapter and Worker), 3 (QR encoder), 4 (join page) and 5 (wheel and projector screen) are built and tested. Milestones 6-8 are still to do. Decisions come from `docs/design-decisions.md`.
 
 Note: this plan was drafted in a sandbox without network access. Where it mentions limits of that sandbox, they do not apply when building on a normal machine (see sections 2, 10, 16 and 18).
 
@@ -222,7 +222,7 @@ wheel-of-who/
 
 ## 17. Build order
 
-1. Core rules and tests (done). 2. DO adapter and Worker (done). 3. QR encoder (done). 4. Join page (done). 5. Wheel and screen. 6. Host console. 7. Hardening, export and purge. 8. Rehearsal.
+1. Core rules and tests (done). 2. DO adapter and Worker (done). 3. QR encoder (done). 4. Join page (done). 5. Wheel and screen (done). 6. Host console. 7. Hardening, export and purge. 8. Rehearsal.
 
 ## 18. Deployment
 
@@ -319,3 +319,42 @@ Mobile-first, one 30 rem column with 16 px gutters, 16 px inputs (no iOS zoom), 
 - Unit: `test/join-logic.test.js` (decisions, messages, pre-check, reconnect timing), `test/static-pages.test.js` (the source rules above), `test/ui-css.test.js` (contrast).
 - Browser: `integration/join.it.js` drives mobile-sized Chromium (Playwright) against the real Worker and Durable Object: scan to form, validation, duplicate ID, expired ticket, expired and closed scans, XSS strings, bidi characters, 320 px wrap, half-typed form, division edits, edit then live lock, removal and ban, the full spin and reveal with a winner and a loser, connection loss and catch-up, keyboard order, 200% text, and axe. Set `WOW_SHOTS=<folder>` to save a screenshot of each state.
 - One-time setup on a new machine: `npx playwright install chromium`.
+
+## 22. Wheel and projector screen (as built in milestone 5)
+
+Files: `public/wheel.js` (geometry and canvas renderer), `public/screen-logic.js` (pure decisions), `public/screen.js` (page controller), `public/screen.html`, `public/screen.css`, and `public/dom.js` (the text-only DOM helper now shared with the join page). The screen is opened from the secret projector link (`/s/<id>/<token>`).
+
+### The wheel
+
+- **Geometry.** The pointer is at the top; slice 0 starts there and slices run clockwise; a positive rotation turns the wheel clockwise. The final rotation is `spins * 2pi - (index + u) * 2pi / count`, which puts fraction `u` (0.1-0.9) of the way through the server's chosen slice under the pointer. Equal slices, no gaps, whatever the count. The animation is ease-out quart over `durationMs`.
+- **The server's pick is a slot, not a name.** `winnerSlot` is an index into the entrants still in the pool, in wheel order (the order frozen at lock). The public view lists them sorted by slot. The host view lists entries in registration order, so anything that needs wheel order must sort by `slot` (the host console in milestone 6 must do the same).
+- **Colours.** Okabe-Ito, one per division in the division list's order (a longer list reuses them lighter, then darker). A unit test simulates protanopia, deuteranopia and tritanopia: the closest pair of the seven stays 16-26 apart in CIELAB. Label text is black or white, whichever has 4.5:1 or better on its slice.
+- **Labels.** Radial, reading outwards from the hub. Font size is `min(10% of the radius, 80% of the slice's width at 65% of the radius)`, about 33 px for 50 names on a 1080p screen. Long names are cut with an ellipsis by `measureText`; text never leaves the wheel. Above 100 slices radial labels would be unreadable, so the slice under the pointer is called out in a box instead.
+- **Joining and leaving.** New slices grow in and removed ones shrink away over about half a second, keeping their place; other slices do not reshuffle. Before a spin everything snaps to its final width (the spin's geometry assumes equal slices).
+- **Drawing.** The wheel is drawn once to an off-screen bitmap and rotated per frame, so a spin costs one `drawImage` per frame. After the animation the winning slice is outlined and the others are dimmed.
+
+### Playing the spin from the server's timing
+
+The server sends `draw_start { n, winnerSlot, poolSize, u, spins, durationMs, startAt, serverTime }` (and the same data as `pendingDraw` in snapshots). The screen derives everything from `startAt` and the current server time, so:
+
+- **Clocks.** The page pings the server (three quick pings on connect, then every 10 s). The sample with the shortest round trip gives the offset between the two clocks. A screen whose clock is 90 s fast still plays the spin on schedule (tested).
+- **Catching up.** A screen that opens mid-spin resumes at the right angle; one that opens after the end shows the result at once. Every screen ends at exactly the same angle, whatever it started from.
+- **No spoilers.** The winner's name is not in the page until the animation has ended. During the 1.5 s lead-in the state is `waiting`, then `spinning`, then `done`.
+- **Resolution.** Confirm: the card says "Winner confirmed" and the slice shrinks away. No-show: the card shows the reason, the no-show list gains the entry and the slice shrinks away. The card clears when the next spin starts.
+
+### The page
+
+Right column by phase: QR code and live count while registering; the locked list with its hash before the first draw; the result card plus winners and no-shows once drawing begins; "All done"; "This event has ended". A legend always shows the divisions, their colours and how many are on the wheel. Footer: short audit chain head, short locked-list hash, key hints.
+
+- **QR panel.** The QR encodes `<origin>/j/<id>?t=<token>`, is about 40% of the screen height (about 9 px per module at 1080p) on a white quiet zone, and a countdown bar shows the time to the next rotation. The new code appears within about 2 s of the server rotating it (tested with the page's own resync timer deliberately out of step, which found that "it changes eventually" was not a strong enough test).
+- **Log panel, key `L`.** Every audit record as a sentence, newest first, with "chain verified" and the head hash, refreshed while open. `Esc` closes it. `F` toggles full screen.
+- **Locked list.** Up to 24 names show the division in words beside each; above that it is name plus colour dot only (the legend names the colours), because three columns have no room for both.
+- **Always dark**, with type sized from the screen height. Verified at 1280x720, 1366x768, 1920x1080 and 3840x2160: no scrolling, no clipped panel, a wheel at least 85% of the height.
+- **A replaced link.** If the host rotates the links, the old projector says so instead of freezing. A periodic resync request notices a socket that has gone silent even when the runtime drops the close frame (see section 20).
+- **Wake lock** is requested so the projector computer does not sleep.
+- **Test hooks.** The canvas carries `data-count`, `data-rotation`, `data-state`, `data-under-pointer`, `data-winner-slot` and `data-qr-token`, which the browser tests read. None of them contains anything the screen does not already show.
+
+### Testing
+
+- Unit: `test/wheel.test.js` (landing on the right slice for every index at every size up to 300 and 20,000 random draws, easing, geometry, colour-blindness simulation, label fitting), `test/screen-logic.test.js` (clock alignment, spin playback, panels, results, log sentences), plus the contrast and source-rule suites extended to the new files.
+- Browser (`integration/screen.it.js`, real Chromium against the real Worker and Durable Object): the renderer alone with a unique colour per slice, reading the pixel under the pointer for 1 to 300 slices; every slice drawn and in order; labels never overflow and nothing is painted outside the wheel; slices animating in and out; then the page: the QR decoded off the screen with a phone following it, live names, the locked list and hash, a full draw with the pixel under the pointer matching the server's winner, a skewed clock, a screen joining mid-spin, hostile names, the log panel, a replaced link, 50 people on a 1080p screen, four screen sizes, and axe in every state. Set `WOW_SHOTS=<folder>` to save screenshots.

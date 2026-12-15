@@ -30,6 +30,7 @@ src/worker.js        router, token checks
 src/event-do.js      DO adapter
 src/core/            state.js rng.js labels.js chain.js validate.js (pure, tested)
 public/              screen.html join.html host.html wheel.js qr.js ui.css
+                     (plus screen.js, screen-logic.js, screen.css, join.js, join-logic.js, dom.js)
 test/                node:test suites
 ```
 

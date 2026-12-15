@@ -1,4 +1,47 @@
 <!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Projector screen - Wheel Of Who?</title><link rel="stylesheet" href="/ui.css"></head>
-<body><main><h1>Projector screen</h1><p>Placeholder page. The real page is built in milestone 5.</p></main></body></html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark">
+<meta name="robots" content="noindex, nofollow">
+<title>Projector - Wheel Of Who?</title>
+<link rel="stylesheet" href="/ui.css">
+<link rel="stylesheet" href="/screen.css">
+<script type="module" src="/screen.js"></script>
+</head>
+<body class="screen">
+<div id="stage" class="stage">
+  <main id="wheel-area" class="wheel-area" aria-label="The wheel">
+    <canvas id="wheel" class="wheel" role="img" aria-label="The wheel of names"></canvas>
+  </main>
+
+  <aside class="side">
+    <header class="side-head">
+      <h1 id="event-title" class="event-title">Wheel Of Who?</h1>
+      <p id="phase-line" class="phase-line">Loading&hellip;</p>
+    </header>
+    <section id="panel" class="panel" aria-live="off"></section>
+    <section id="legend" class="legend" aria-label="Divisions and colours"></section>
+  </aside>
+
+  <footer class="foot">
+    <span id="foot-log" class="foot-item">Log</span>
+    <span id="foot-list" class="foot-item"></span>
+    <span class="foot-keys"><kbd>L</kbd> log &middot; <kbd>F</kbd> full screen</span>
+  </footer>
+
+  <section id="log" class="log" aria-label="Log of everything that happened" hidden>
+    <header class="log-head">
+      <h2>Log</h2>
+      <p id="log-status" class="log-status"></p>
+    </header>
+    <ol id="log-list" class="log-list"></ol>
+  </section>
+
+  <div id="announce" class="sr-only" role="status" aria-live="polite"></div>
+  <p id="connection" class="conn" role="status" hidden></p>
+</div>
+<noscript><p class="alert">This page needs JavaScript to show the wheel.</p></noscript>
+</body>
+</html>

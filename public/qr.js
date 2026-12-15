@@ -438,15 +438,21 @@ export function toSvgPath(qr, border = 4) {
 /**
  * Build an <svg> element with DOM calls only (no innerHTML). Modules are
  * crisp squares; the 4-module quiet zone is part of the viewBox. Presentation
- * attributes are used instead of inline styles so a strict CSP is fine.
+ * attributes are used instead of inline styles so a strict CSP is fine. Pass
+ * `label` to expose it to screen readers as an image; without one it is hidden.
  */
-export function toSvgElement(doc, qr, { border = 4, dark = '#000', light = '#fff' } = {}) {
+export function toSvgElement(doc, qr, { border = 4, dark = '#000', light = '#fff', label } = {}) {
   const n = qr.size + 2 * border;
   const svg = doc.createElementNS(SVG_NS, 'svg');
   svg.setAttribute('xmlns', SVG_NS);
   svg.setAttribute('viewBox', `0 0 ${n} ${n}`);
   svg.setAttribute('shape-rendering', 'crispEdges');
-  svg.setAttribute('role', 'img');
+  if (label) {
+    svg.setAttribute('role', 'img');
+    svg.setAttribute('aria-label', label);
+  } else {
+    svg.setAttribute('aria-hidden', 'true'); // a bare image with no text alternative would fail accessibility checks
+  }
   const bg = doc.createElementNS(SVG_NS, 'rect');
   bg.setAttribute('width', String(n));
   bg.setAttribute('height', String(n));

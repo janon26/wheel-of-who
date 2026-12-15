@@ -526,6 +526,13 @@ describe('rendering', () => {
     assert.equal(bg.attrs.width, String(n));
     assert.equal(path.attrs.fill, '#000');
     assert.equal(path.attrs.d, toSvgPath(qr, 4));
+    // Without a label the image is hidden from assistive tech; with one it is announced as an image.
+    assert.equal(svg.attrs['aria-hidden'], 'true');
+    assert.equal(svg.attrs.role, undefined);
+    const labelled = toSvgElement(fakeDocument(), qr, { label: 'QR code to join' });
+    assert.equal(labelled.attrs.role, 'img');
+    assert.equal(labelled.attrs['aria-label'], 'QR code to join');
+    assert.equal(labelled.attrs['aria-hidden'], undefined);
     const custom = toSvgElement(fakeDocument(), qr, { border: 2, dark: '#123', light: '#eee' });
     assert.equal(custom.attrs.viewBox, `0 0 ${qr.size + 4} ${qr.size + 4}`);
     assert.equal(custom.children[1].attrs.fill, '#123');

@@ -72,9 +72,18 @@ describe('pages stay inside the strict CSP', () => {
     }
   });
 
-  test('the join script refuses inline styles', () => {
-    assert.match(read('join.js'), /key === 'style'\) throw/);
-    assert.doesNotMatch(stripJsComments(read('join.js')), /\.style\b|setAttribute\(\s*['"]style/);
+  test('the shared DOM helper refuses inline styles', () => {
+    assert.match(read('dom.js'), /key === 'style'\) throw/);
+  });
+
+  test('no script sets an inline style, in any form', () => {
+    for (const file of byType('.js')) {
+      const code = stripJsComments(read(file));
+      assert.doesNotMatch(code, /\.style\b/, `${file} touches .style`);
+      assert.doesNotMatch(code, /setAttribute\(\s*['"]style/, `${file} sets a style attribute`);
+      assert.doesNotMatch(code, /\bstyle\s*:/, `${file} passes a style property`);
+      assert.doesNotMatch(code, /cssText/, `${file} sets cssText`);
+    }
   });
 });
 
@@ -90,7 +99,12 @@ describe('the Employee ID field', () => {
     for (const file of [...byType('.js'), ...byType('.html')]) {
       const src = stripJsComments(read(file));
       assert.doesNotMatch(src, /type\s*[:=]\s*['"]number['"]/, `${file} has a number input`);
-      assert.doesNotMatch(src, /\.valueAsNumber|parseInt\(|parseFloat\(|Number\(\s*[a-z.]*empId/i, `${file} converts the ID to a number`);
+      assert.doesNotMatch(src, /\.valueAsNumber/, `${file} reads a field as a number`);
+      // Any line that handles an Employee ID must not also turn something into a number
+      // (parseInt on hex colour codes elsewhere is fine).
+      for (const line of src.split('\n').filter((l) => /emp_?id/i.test(l))) {
+        assert.doesNotMatch(line, /\b(parseInt|parseFloat|Number)\s*\(|Math\.\w+\(|\+\s*[a-z.]*emp_?id/i, `${file} converts an Employee ID to a number: ${line.trim()}`);
+      }
     }
   });
 
