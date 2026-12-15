@@ -57,7 +57,7 @@ export function scanMessage(reason) {
   if (reason === 'expired') {
     return {
       title: 'That QR code has expired',
-      body: 'The code on the screen changes every 30 seconds. Scan the one showing now.',
+      body: 'That is not a problem. Look at the screen for the QR code that is showing now, and scan it again.',
     };
   }
   if (reason === 'closed') {
@@ -68,7 +68,7 @@ export function scanMessage(reason) {
   }
   return {
     title: 'Scan the QR code to join',
-    body: 'Point your phone camera at the QR code on the screen. It changes every 30 seconds, so scan the one showing now.',
+    body: 'Open your phone’s camera and point it at the QR code on the screen. Then tap the link that appears.',
   };
 }
 

@@ -7,7 +7,7 @@ Note: this plan was drafted in a sandbox without network access. Where it mentio
 ## 1. What we're building
 
 A wheel-of-names clone for ~50 people in one room.
-- The projector shows the wheel and a QR code that changes every 30s.
+- The projector shows the wheel and a QR code that changes every 2 minutes.
 - Phones scan it and register (Name, Employee ID, Division).
 - A volunteer pharmacist (the host) locks the list, spins, checks the winner's physical ID, and either confirms or marks a no-show.
 - Past winners drop off the wheel.
@@ -76,7 +76,7 @@ token(token PK, issued_at, expires_at)                    -- current + previous 
 
 ## 6. Rotating QR and the sign-up flow
 
-1. An alarm runs every **30s** while the event is in `REGISTRATION`. It mints a random 128-bit token and keeps the current and previous ones. A scan is therefore valid for **30-60s**, which covers the latency of "scan just before refresh".
+1. An alarm runs every **2 minutes** while the event is in `REGISTRATION`. It mints a random 128-bit token and keeps the current and previous ones. A scan is therefore valid for **2-4 minutes**, which covers slow cameras, slow readers and "scan just before refresh". (It was 30 s / 30-60 s until 2026-12-16, when it was lengthened so that people who are not comfortable with technology are never rushed.) The interval lives in one place, `QR_ROTATE_MS` in `src/core/state.js`; the server sends it with every code (`qr.rotateMs`) and the projector displays it. An optional `QR_ROTATE_MS` Worker variable overrides it for tests only (whole milliseconds from 5 s to 10 min, anything else ignored); production never sets it.
 2. The screen receives each new token over WebSocket and redraws the QR. The URL is `/j/<eventId>?t=<token>`.
 3. A phone opening that URL does `GET /j/...?t=`. The server checks the token and sets a **short-lived signed ticket cookie** (5 min, bound to the device id), then redirects to `/j/<eventId>` without the token. Scan-time freshness is what matters, so a slow typist doesn't get "token expired" mid-form.
 4. The form submits `POST /api/register` with the ticket. On success the phone shows "You're in as <label>". Re-scanning the same device shows its existing entry.
@@ -101,7 +101,7 @@ Validation:
 - If the host removes a squatter, that **device is banned** from re-registering. The ID is freed for the real owner. The ban is the default and can be switched off per removal (`ban: false`), for example for an accidental duplicate.
 
 Honest limits:
-- Someone in the room can relay a photo of the QR to a person elsewhere within the 60s window. The physical ID check on the winner is the backstop for this.
+- Someone in the room can relay a photo of the QR to a person elsewhere within the 4-minute window (2 minutes as the current code plus 2 as the previous one; it was 60 s before the interval was lengthened). The physical ID check on the winner is the backstop for this. If that window ever feels too generous, the interval can be shortened to 1 minute (valid 1-2 minutes) by changing one constant.
 - 8-digit IDs are short and many are low numbers, so they are easy to guess. The ID is a uniqueness key and not proof of who someone is. The physical ID check is what actually proves identity.
 
 ## 7. Fair draw
@@ -168,7 +168,7 @@ As built (milestone 3), in `public/qr.js`, a dependency-free ES module used by t
 | SQL storage | 5 GB total | a few KB |
 | SQL rows written | check the current limit (it is a daily cap on the free plan) | ~500-1,500: only changed rows are written (a registration is about 2-3 rows, a QR rotation 2) |
 
-- Alarms: 2 per minute, only during `REGISTRATION`, so ~240 for an event.
+- Alarms: one every 2 minutes, only during `REGISTRATION`, so about 60 for a 2-hour event (the 30 s interval used ~240).
 - Incoming WebSocket messages are billed at a 20:1 ratio. Outgoing messages are free.
 - Going over a free limit makes operations fail with an error rather than bill you. We're far from every limit.
 - Verify these numbers again before the event, since Cloudflare changes them.
@@ -179,7 +179,7 @@ As built (milestone 3), in `public/qr.js`, a dependency-free ES module used by t
 |---|---|---|
 | Register twice | UNIQUE emp_id, one entry per device | A person with two valid IDs. Physical ID check catches it. |
 | Squat a coworker's ID (easy, since IDs are 8 digits and guessable) | Host resolves at the door, removes the squatter, bans the device | Needs the host to be at the door |
-| Join from outside the room | Rotating QR, secret screen link | A photo relayed within 60s. Winner's physical ID check. |
+| Join from outside the room | Rotating QR, secret screen link | A photo relayed within 4 minutes. Winner's physical ID check. |
 | Join after lock / mid-draw | State machine rejects, no unlock after first draw | None |
 | Host re-rolls until a favorite wins | Spin disabled until the draw is resolved. No-shows need a reason and are shown on screen. | A host could lie about a no-show. It is on the public log. |
 | Result tampering via the animation | Server picks first, animation is derived | None |
@@ -214,7 +214,7 @@ wheel-of-who/
 
 ## 16. Testing plan
 
-1. **Unit (node:test):** RNG (rejection sampling bound, chi-square uniformity over 1M draws for n=7 and n=50), state-machine transitions (every illegal move rejected), label disambiguation, hash-chain verify and tamper detection, validation (accepts `00002991`; rejects 7 or 9 digits, letters, spaces inside, and a division not in the list; leading zeros are preserved end to end), token window (30-60s).
+1. **Unit (node:test):** RNG (rejection sampling bound, chi-square uniformity over 1M draws for n=7 and n=50), state-machine transitions (every illegal move rejected), label disambiguation, hash-chain verify and tamper detection, validation (accepts `00002991`; rejects 7 or 9 digits, letters, spaces inside, and a division not in the list; leading zeros are preserved end to end), token window (2-4 minutes by default; the real-time tests run the same logic with a short override interval).
 2. **QR:** encode ~200 URLs, decode with an independent decoder, all versions and masks.
 3. **Wheel (headless Chrome via Playwright):** for n = 2, 7, 50, 100, render the final frame and check the slice under the pointer is the server's winner. Check there are no empty slices and that labels don't overflow.
 4. **Integration:** run the DO adapter under `wrangler dev` (or Miniflare / `@cloudflare/vitest-pool-workers`) with several simulated phones, a screen and a host: register, lock, draw, no-show, re-draw, confirm, purge.
@@ -272,7 +272,7 @@ Views: host gets `hostView` (names, IDs, everything); projector gets `publicView
 
 ### One alarm, two jobs
 
-REGISTRATION: mint a new QR token every 30 s. DRAWN: wake at the end of the animation and broadcast so phones pass the reveal time. No other phase has an alarm. The next alarm time is computed by `nextAlarmAt` in the core and only moves forward, so it cannot loop.
+REGISTRATION: mint a new QR token every 2 minutes. DRAWN: wake at the end of the animation and broadcast so phones pass the reveal time. No other phase has an alarm. The next alarm time is computed by `nextAlarmAt` in the core and only moves forward, so it cannot loop.
 
 ### Decisions and findings
 

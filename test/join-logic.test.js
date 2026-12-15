@@ -65,6 +65,15 @@ describe('messages', () => {
     assert.match(scanMessage(null).title, /Scan the QR code/);
     assert.match(scanMessage('whatever').title, /Scan the QR code/);
   });
+
+  test('the messages are patient and tell people what to do, with no time pressure and no jargon', () => {
+    const text = ['expired', 'closed', null].map((r) => { const m = scanMessage(r); return `${m.title} ${m.body}`; }).join(' ');
+    assert.ok(!/\b\d+ seconds\b|hurry|quickly|fast\b|before it|ticket|token|cookie/i.test(text), text);
+    assert.match(scanMessage('expired').body, /not a problem/i, 'reassures');
+    assert.match(scanMessage('expired').body, /screen/, 'says where to look');
+    assert.match(scanMessage(null).body, /camera/, 'says what to open');
+    assert.match(scanMessage(null).body, /tap the link/i, 'says what happens next');
+  });
 });
 
 describe('local pre-check', () => {

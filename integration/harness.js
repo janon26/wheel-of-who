@@ -29,8 +29,11 @@ function freePort() {
 
 export const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-/** Start wrangler dev. Pass `persistDir` to reuse state across restarts. */
-export async function startWorker({ persistDir } = {}) {
+/**
+ * Start wrangler dev. Pass `persistDir` to reuse state across restarts, and `vars` for extra settings
+ * (for example { QR_ROTATE_MS: '8000' } to make the QR code rotate in seconds instead of minutes).
+ */
+export async function startWorker({ persistDir, vars = {} } = {}) {
   const port = await freePort();
   const inspectorPort = await freePort();
   const ownsDir = !persistDir;
@@ -41,6 +44,7 @@ export async function startWorker({ persistDir } = {}) {
     '--persist-to', persist,
     '--var', `MASTER_SECRET:${MASTER_SECRET}`,
     '--var', `CREATE_KEY:${CREATE_KEY}`,
+    ...Object.entries(vars).flatMap(([k, v]) => ['--var', `${k}:${v}`]),
   ];
   const child = spawn(process.execPath, args, {
     cwd: ROOT,

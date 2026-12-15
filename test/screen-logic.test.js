@@ -9,6 +9,8 @@ import {
   listedEntries,
   normalizePlan,
   panelFor,
+  QR_ROTATE_MS as SCREEN_ROTATE_MS,
+  formatDuration,
   parseEventId,
   pointerTilt,
   qrFractionLeft,
@@ -20,6 +22,7 @@ import {
 } from '../public/screen-logic.js';
 import { PALETTE, TAU, colorForDivision, sliceAtPointer } from '../public/wheel.js';
 import { DIVISIONS } from '../src/core/validate.js';
+import { QR_ROTATE_MS as CORE_ROTATE_MS } from '../src/core/state.js';
 
 const entry = (id, label, division, status = 'active') => ({ id, name: `${label} Full`, label, division, slot: 0, status });
 const baseView = (over = {}) => ({
@@ -219,10 +222,11 @@ describe('what the wheel shows', () => {
     assert.equal(shortHash(null), '');
     assert.equal(joinUrl('https://w.example', 'ev123456', 'TOK'), 'https://w.example/j/ev123456?t=TOK');
     assert.equal(qrFractionLeft(1000, 1000), 1);
-    assert.equal(qrFractionLeft(1000, 16_000), 0.5);
-    assert.equal(qrFractionLeft(1000, 31_000), 0);
-    assert.equal(qrFractionLeft(1000, 99_000), 0, 'never below zero');
+    assert.equal(qrFractionLeft(1000, 61_000), 0.5, 'half way through the default 2-minute rotation');
+    assert.equal(qrFractionLeft(1000, 121_000), 0);
+    assert.equal(qrFractionLeft(1000, 999_000), 0, 'never below zero');
     assert.equal(qrFractionLeft(5000, 1000), 1, 'never above one');
+    assert.equal(qrFractionLeft(1000, 5000, 8000), 0.5, 'follows the interval the server reports');
   });
 });
 
@@ -265,5 +269,21 @@ describe('the log reads as sentences', () => {
 describe('TAU sanity', () => {
   test('imports are consistent', () => {
     assert.equal(TAU, Math.PI * 2);
+  });
+});
+
+describe('the rotation interval shown on the projector', () => {
+  test('the screen\'s fallback matches the server\'s real interval (2 minutes), so they cannot drift apart', () => {
+    assert.equal(SCREEN_ROTATE_MS, CORE_ROTATE_MS);
+    assert.equal(SCREEN_ROTATE_MS, 120_000);
+  });
+
+  test('durations are said in plain words', () => {
+    assert.equal(formatDuration(120_000), '2 minutes');
+    assert.equal(formatDuration(60_000), '1 minute');
+    assert.equal(formatDuration(180_000), '3 minutes');
+    assert.equal(formatDuration(30_000), '30 seconds');
+    assert.equal(formatDuration(90_000), '90 seconds');
+    assert.equal(formatDuration(8000), '8 seconds');
   });
 });

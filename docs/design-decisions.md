@@ -33,7 +33,8 @@ A wheel-of-names clone where people in a room scan a QR code and register themse
 - Because 8-digit IDs are easy to guess, the ID is a uniqueness key, not proof of identity. The physical ID check is the real identity check.
 
 **Presence**
-- The QR code contains a rotating token that refreshes every ~30-60s, so a photo sent to someone elsewhere goes stale.
+- The QR code contains a rotating token that refreshes every 2 minutes (changed from 30 s on 2026-12-16 so people who are not used to scanning codes are never rushed). The previous code is still accepted, so a scan is valid for 2-4 minutes. A photo sent to someone elsewhere still goes stale, just more slowly: the window for relaying one is now up to 4 minutes instead of 60 s, and the physical ID check on the winner is the backstop.
+- The phone page is written for people who are not comfortable with technology: no countdowns or time pressure in its messages, an expired code is "not a problem, scan the one showing now", and the first-visit message says exactly what to open and tap.
 
 **Lifecycle**
 - The host presses Lock. This freezes the entrant list.

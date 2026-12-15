@@ -468,9 +468,29 @@ export function hostView(state) {
 
 // ------------------------------------------------------------ QR tokens
 
-export const QR_ROTATE_MS = 30_000;
-export const QR_TOKEN_TTL_MS = 60_000;
+/** How often the QR code on the projector changes. Two minutes, so people who are not used to this have time. */
+export const QR_ROTATE_MS = 120_000;
+/** A scan is accepted for up to two rotations: while the code is current, and while it is the previous one. */
+export const QR_TOKEN_TTL_MS = 2 * QR_ROTATE_MS;
 export const TICKET_TTL_MS = 5 * 60_000;
+
+/** Smallest and largest interval the optional QR_ROTATE_MS setting may take (for tests; production uses the default). */
+export const QR_ROTATE_MIN_MS = 5_000;
+export const QR_ROTATE_MAX_MS = 10 * 60_000;
+
+/**
+ * The rotation interval to use. Production never sets the override, so this is
+ * QR_ROTATE_MS. An override outside 5 s - 10 min, or not a whole number, is ignored
+ * rather than trusted, so a typo cannot make the code change every millisecond or never.
+ */
+export function resolveRotateMs(raw) {
+  if (raw === undefined || raw === null || raw === '') return QR_ROTATE_MS;
+  const n = Number(raw);
+  return Number.isInteger(n) && n >= QR_ROTATE_MIN_MS && n <= QR_ROTATE_MAX_MS ? n : QR_ROTATE_MS;
+}
+
+/** How long a scan stays valid for a given rotation interval: the current code plus the previous one. */
+export const tokenTtlFor = (rotateMs) => 2 * rotateMs;
 
 /**
  * Mint rotation. `tokens` is { current, previous } where each is
@@ -483,18 +503,19 @@ export function rotateTokens(tokens, newToken, now) {
 
 /**
  * A scanned token is good if it is the current or previous one AND younger
- * than 60s. The age check matters when an alarm fires late: a token never
- * outlives 60s even if it has not been rotated out yet. Valid lifetime is
- * therefore 30-60s depending on when in the rotation it was scanned.
+ * than `ttlMs` (two rotations, 4 minutes by default). The age check matters
+ * when an alarm fires late: a token never outlives its limit even if it has
+ * not been rotated out yet. A scan is therefore valid for 2-4 minutes
+ * depending on when in the rotation it was made.
  */
-export function isTokenValid(tokens, presented, now) {
+export function isTokenValid(tokens, presented, now, ttlMs = QR_TOKEN_TTL_MS) {
   if (!tokens || typeof presented !== 'string') return false;
   let valid = false;
   for (const t of [tokens.current, tokens.previous]) {
     if (!t) continue;
     const age = now - t.issuedAt;
     const match = constantTimeEqual(t.token, presented); // no early exit between the two
-    if (match && age >= 0 && age < QR_TOKEN_TTL_MS) valid = true;
+    if (match && age >= 0 && age < ttlMs) valid = true;
   }
   return valid;
 }
@@ -515,14 +536,14 @@ export function drawTiming(draw) {
 
 /**
  * When the single Durable Object alarm should next fire, or null for none.
- * REGISTRATION: rotate the QR token every 30s (right away if there is none).
+ * REGISTRATION: rotate the QR token every `rotateMs` (2 minutes; right away if there is none).
  * DRAWN: wake at the end of the animation so phones can be told the winner.
  * Every other phase needs no alarm, which keeps usage minimal.
  */
-export function nextAlarmAt(state, tokens, now) {
+export function nextAlarmAt(state, tokens, now, rotateMs = QR_ROTATE_MS) {
   if (state.phase === PHASES.REGISTRATION) {
     const issued = tokens?.current?.issuedAt;
-    return issued == null ? now : issued + QR_ROTATE_MS;
+    return issued == null ? now : issued + rotateMs;
   }
   if (state.phase === PHASES.DRAWN) {
     // Once the reveal time has passed there is nothing left to wake for (and no alarm loop).

@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import {
   DRAW_DURATION_MS,
   PHASES,
+  QR_ROTATE_MAX_MS,
+  QR_ROTATE_MIN_MS,
   QR_ROTATE_MS,
   QR_TOKEN_TTL_MS,
   TICKET_TTL_MS,
@@ -23,8 +25,10 @@ import {
   removeEntry,
   resolve,
   rotateHostLink,
+  resolveRotateMs,
   rotateTokens,
   setDivisions,
+  tokenTtlFor,
   unlock,
 } from '../src/core/state.js';
 import { listHash, makeRecord, verifyChain } from '../src/core/chain.js';
@@ -679,39 +683,81 @@ describe('host link and purge', () => {
 describe('QR token window', () => {
   const T0 = 1_000_000;
 
-  test('constants: rotate every 30s, valid up to 60s, ticket 5 minutes', () => {
-    assert.equal(QR_ROTATE_MS, 30_000);
-    assert.equal(QR_TOKEN_TTL_MS, 60_000);
+  const R = QR_ROTATE_MS;
+
+  test('constants: the code changes every 2 minutes, a scan is valid for two rotations (2-4 minutes), the ticket lasts 5', () => {
+    assert.equal(QR_ROTATE_MS, 120_000);
+    assert.equal(QR_TOKEN_TTL_MS, 240_000);
+    assert.equal(QR_TOKEN_TTL_MS, 2 * QR_ROTATE_MS);
     assert.equal(TICKET_TTL_MS, 300_000);
   });
 
-  test('a fresh token is valid immediately and for its whole 30s as current', () => {
+  test('a fresh token is valid immediately and for its whole rotation as the current one', () => {
     const t = rotateTokens(null, 'A', T0);
     assert.equal(isTokenValid(t, 'A', T0), true);
-    assert.equal(isTokenValid(t, 'A', T0 + 29_999), true);
+    assert.equal(isTokenValid(t, 'A', T0 + R - 1), true);
   });
 
-  test('after one rotation it is still valid as the previous token, until 60s', () => {
+  test('after one rotation it is still valid as the previous token, for another full rotation', () => {
     let t = rotateTokens(null, 'A', T0);
-    t = rotateTokens(t, 'B', T0 + 30_000);
-    assert.equal(isTokenValid(t, 'A', T0 + 30_000), true);
-    assert.equal(isTokenValid(t, 'A', T0 + 59_999), true);
-    assert.equal(isTokenValid(t, 'B', T0 + 30_000), true);
+    t = rotateTokens(t, 'B', T0 + R);
+    assert.equal(isTokenValid(t, 'A', T0 + R), true);
+    assert.equal(isTokenValid(t, 'A', T0 + 2 * R - 1), true);
+    assert.equal(isTokenValid(t, 'B', T0 + R), true);
+  });
+
+  test('someone who scans just before the code changes still has at least a full rotation', () => {
+    // Scan at the last moment of the current code: the ticket is minted then, so what matters is the
+    // scan itself being accepted, and it is, right up to the instant of rotation and beyond.
+    let t = rotateTokens(null, 'A', T0);
+    assert.equal(isTokenValid(t, 'A', T0 + R - 1), true);
+    t = rotateTokens(t, 'B', T0 + R);
+    assert.equal(isTokenValid(t, 'A', T0 + R + 1), true, 'the old code still works right after it changes');
+    assert.equal(isTokenValid(t, 'A', T0 + R + 60_000), true, 'and for a good while after');
   });
 
   test('after two rotations it is gone', () => {
     let t = rotateTokens(null, 'A', T0);
-    t = rotateTokens(t, 'B', T0 + 30_000);
-    t = rotateTokens(t, 'C', T0 + 60_000);
-    assert.equal(isTokenValid(t, 'A', T0 + 60_000), false);
-    assert.equal(isTokenValid(t, 'B', T0 + 60_000), true);
-    assert.equal(isTokenValid(t, 'C', T0 + 60_000), true);
+    t = rotateTokens(t, 'B', T0 + R);
+    t = rotateTokens(t, 'C', T0 + 2 * R);
+    assert.equal(isTokenValid(t, 'A', T0 + 2 * R), false);
+    assert.equal(isTokenValid(t, 'B', T0 + 2 * R), true);
+    assert.equal(isTokenValid(t, 'C', T0 + 2 * R), true);
   });
 
-  test('a late alarm cannot stretch a token past 60s', () => {
+  test('a late alarm cannot stretch a token past its limit (4 minutes)', () => {
     const t = rotateTokens(null, 'A', T0); // alarm never fired again
-    assert.equal(isTokenValid(t, 'A', T0 + 59_999), true);
-    assert.equal(isTokenValid(t, 'A', T0 + 60_000), false);
+    assert.equal(isTokenValid(t, 'A', T0 + QR_TOKEN_TTL_MS - 1), true);
+    assert.equal(isTokenValid(t, 'A', T0 + QR_TOKEN_TTL_MS), false);
+  });
+
+  test('the limit follows the interval it is given', () => {
+    const t = rotateTokens(null, 'A', T0);
+    assert.equal(isTokenValid(t, 'A', T0 + 15_999, tokenTtlFor(8000)), true);
+    assert.equal(isTokenValid(t, 'A', T0 + 16_000, tokenTtlFor(8000)), false);
+  });
+
+  describe('the optional rotation override (for tests; production leaves it unset)', () => {
+    test('unset, empty or null gives the 2-minute default', () => {
+      for (const v of [undefined, null, '']) assert.equal(resolveRotateMs(v), QR_ROTATE_MS);
+    });
+
+    test('a sensible whole number of milliseconds is used, as a number or a string', () => {
+      assert.equal(resolveRotateMs('8000'), 8000);
+      assert.equal(resolveRotateMs(10_000), 10_000);
+      assert.equal(resolveRotateMs(QR_ROTATE_MIN_MS), QR_ROTATE_MIN_MS);
+      assert.equal(resolveRotateMs(QR_ROTATE_MAX_MS), QR_ROTATE_MAX_MS);
+    });
+
+    test('anything else is ignored rather than trusted: too small, too large, not a whole number, not a number', () => {
+      for (const bad of [0, 1, 4999, QR_ROTATE_MAX_MS + 1, '-5000', 'abc', '8000.5', NaN, Infinity, '1e9', {}, [], true]) {
+        assert.equal(resolveRotateMs(bad), QR_ROTATE_MS, String(bad));
+      }
+    });
+
+    test('a scan always stays valid for two rotations whatever the interval', () => {
+      for (const ms of [5000, 8000, 120_000, 600_000]) assert.equal(tokenTtlFor(ms), 2 * ms);
+    });
   });
 
   test('wrong, empty, missing and non-string tokens are rejected', () => {
@@ -776,15 +822,17 @@ describe('draw timing, alarms and the phone view', () => {
     assert.deepEqual({ startAt: p.startAt, endAt: p.endAt }, drawTiming(s.draw));
   });
 
-  test('alarm: REGISTRATION rotates the QR token every 30s, immediately when there is none', () => {
+  test('alarm: REGISTRATION rotates the QR token every 2 minutes, immediately when there is none', () => {
     const s = registered(1).state;
     assert.equal(nextAlarmAt(s, null, 5000), 5000);
-    assert.equal(nextAlarmAt(s, rotateTokens(null, 'A', 1000), 5000), 31_000);
+    assert.equal(nextAlarmAt(s, rotateTokens(null, 'A', 1000), 5000), 1000 + QR_ROTATE_MS);
+    assert.equal(nextAlarmAt(s, rotateTokens(null, 'A', 1000), 5000, 8000), 9000, 'follows an overridden interval');
   });
 
   test('alarm: a late rotation fires at once (the time is in the past)', () => {
     const s = registered(1).state;
-    assert.ok(nextAlarmAt(s, rotateTokens(null, 'A', 1000), 90_000) <= 90_000);
+    const lateNow = 1000 + QR_ROTATE_MS + 90_000; // the alarm should have fired 90 s ago
+    assert.ok(nextAlarmAt(s, rotateTokens(null, 'A', 1000), lateNow) <= lateNow);
   });
 
   test('alarm: LOCKED, FINISHED and PURGED need none', () => {

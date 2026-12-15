@@ -16,6 +16,7 @@ import { createWheel } from './wheel.js';
 import {
   BRAND,
   ClockSync,
+  QR_ROTATE_MS,
   describeRecord,
   joinUrl,
   legendFor,
@@ -24,6 +25,7 @@ import {
   panelFor,
   parseEventId,
   pointerTilt,
+  formatDuration,
   qrFractionLeft,
   resultFor,
   rotationFor,
@@ -206,10 +208,11 @@ function buildRegister() {
   const qrBox = h('div', { class: 'qr' });
   const timer = h('progress', { class: 'qr-timer', max: '1000', value: '1000', 'aria-hidden': 'true' });
   const count = h('div', { class: 'count-slot' });
+  const sub = h('p', { class: 'sub' });
   panelEl.replaceChildren(
-    h('div', { class: 'qr-block' }, h('p', { class: 'scan-title', text: 'Scan to join' }), qrBox, timer, h('p', { class: 'sub', text: 'The code changes every 30 seconds.' }), count),
+    h('div', { class: 'qr-block' }, h('p', { class: 'scan-title', text: 'Scan to join' }), qrBox, timer, sub, count),
   );
-  ui = { qrBox, timer, count, token: null };
+  ui = { qrBox, timer, count, sub, token: null };
 }
 
 function updateRegister() {
@@ -218,13 +221,14 @@ function updateRegister() {
     ui.qrBox.replaceChildren(toSvgElement(document, encode(joinUrl(location.origin, eventId, qr.token)), { label: 'QR code to join this draw' }));
     canvas.dataset.qrToken = qr.token;
   }
+  if (qr) ui.sub.textContent = `The code changes every ${formatDuration(qr.rotateMs ?? QR_ROTATE_MS)}. Take your time.`;
   keyed(ui.count, String(view.registeredCount), () => h('div', {}, ...countBlock(view)));
   tickTimer();
 }
 
 function tickTimer() {
   if (panelKind !== 'register' || !qr || !ui.timer) return;
-  ui.timer.setAttribute('value', String(Math.round(qrFractionLeft(qr.issuedAt, clock.serverNow(Date.now())) * 1000)));
+  ui.timer.setAttribute('value', String(Math.round(qrFractionLeft(qr.issuedAt, clock.serverNow(Date.now()), qr.rotateMs ?? QR_ROTATE_MS) * 1000)));
 }
 
 function buildList() {
@@ -473,7 +477,7 @@ function connect() {
     if (m.t === 'snapshot') applySnapshot(m);
     else if (m.t === 'pong') clock.addSample({ sentAt: m.c, serverTime: m.s, receivedAt: Date.now() });
     else if (m.t === 'token' && qr) {
-      qr = { token: m.token, issuedAt: m.issuedAt };
+      qr = { token: m.token, issuedAt: m.issuedAt, rotateMs: m.rotateMs ?? qr.rotateMs };
       if (panelKind === 'register') updateRegister();
     } else if (m.t === 'draw_start') {
       const next = normalizePlan(m);

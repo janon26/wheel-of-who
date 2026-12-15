@@ -385,55 +385,19 @@ describe('the projector page', () => {
     await ctx.close();
   });
 
-  test('the QR code really changes every 30 seconds, the screen shows the new one, and the countdown follows', { timeout: 90_000 }, async () => {
+  test('by default the code changes every 2 minutes, the screen says so, and the countdown bar drains slowly', async () => {
     const ev = await newEvent();
-    // Open the projector 12 s after the event exists, so the page's own 30 s resync timer and the server's
-    // 30 s rotation are out of step (opened at the same moment they would coincide and hide a broken handler).
-    await sleep(12_000);
     const { ctx, page } = await openScreen(ev);
     await page.locator('.qr svg').waitFor();
-    const first = await data(page, 'qr-token');
-
-    // The countdown bar drains.
-    const before = await page.locator('.qr-timer').getAttribute('value');
+    assert.match(await page.locator('.sub').textContent(), /changes every 2 minutes. Take your time./);
+    assert.equal((await ev.screen.get(`/api/${ev.id}/state?role=screen`)).json.qr.rotateMs, 120_000);
+    const before = Number(await page.locator('.qr-timer').getAttribute('value'));
     await sleep(2200);
-    const after = await page.locator('.qr-timer').getAttribute('value');
-    assert.ok(Number(after) < Number(before), `timer ${before} -> ${after}`);
-
-    // The server rotates the token about 30 s after creation and tells the projector. Wait for the real thing,
-    // watching the server itself, then check how quickly the screen follows. (A periodic resync would
-    // eventually catch up too, so "it changes eventually" proves nothing: it has to be prompt.)
-    let second = first;
-    const deadline = Date.now() + 45_000;
-    while (second === first && Date.now() < deadline) {
-      await sleep(200);
-      second = await qrToken(ev);
-    }
-    assert.notEqual(second, first, 'the server never rotated the token');
-    const rotatedAt = Date.now();
-    await page.waitForFunction((t) => document.getElementById('wheel').dataset.qrToken === t, second, { timeout: 4000 });
-    const lag = Date.now() - rotatedAt;
-    assert.ok(lag < 2500, `the screen took ${lag} ms to show the new QR code`);
-
-    // What is on screen is the NEW code: decode the picture, as a phone camera would.
-    const decoded = await page.evaluate(async () => {
-      const svg = document.querySelector('.qr svg');
-      const el = new Image();
-      el.src = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(new XMLSerializer().serializeToString(svg))}`;
-      await el.decode();
-      const c = document.createElement('canvas');
-      c.width = c.height = 720;
-      const x = c.getContext('2d');
-      x.fillStyle = '#fff';
-      x.fillRect(0, 0, 720, 720);
-      x.drawImage(el, 0, 0, 720, 720);
-      return Array.from(x.getImageData(0, 0, 720, 720).data);
-    });
-    assert.equal(jsQR(Uint8ClampedArray.from(decoded), 720, 720)?.data, `${w.base}/j/${ev.id}?t=${second}`, 'the QR on screen is the current one');
-    // ...and the countdown restarted.
-    assert.ok(Number(await page.locator('.qr-timer').getAttribute('value')) > 800, 'the countdown starts over after a rotation');
-    // Both the new and the previous code work for a phone (the 30-60 s window).
-    for (const t of [first, second]) assert.equal((await client(w.base).get(`/j/${ev.id}?t=${t}`)).headers.get('location'), `/j/${ev.id}`);
+    const after = Number(await page.locator('.qr-timer').getAttribute('value'));
+    assert.ok(after < before, `timer ${before} -> ${after}`);
+    // 2.2 s of a 120 s countdown is under 2% of the bar. The old 30 s bar would have dropped about 7%.
+    assert.ok(before - after < 40, `the bar fell ${before - after}/1000 in 2.2 s: too fast for a 2-minute rotation`);
+    assert.ok(before > 950, 'the bar starts nearly full');
     await ctx.close();
   });
 

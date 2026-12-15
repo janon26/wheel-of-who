@@ -14,7 +14,7 @@ Read these first, they are the source of truth:
 4. **Employee IDs never appear on the projector or in the public audit log.** Only the host console and host export see them. The locked-list hash excludes IDs.
 5. **Divisions are a fixed dropdown** (default for every new event, host-editable until lock): CSSR, Inpatient, Outpatient, OR, MedExpress, Clinical Pharmacy, Warehouse. The server rejects any other value.
 6. **Host and projector links are secret** (HMAC-derived, nothing stored). The projector link is secret too, otherwise anyone could read the live QR remotely.
-7. **QR token rotates every 30s**, current and previous accepted (30-60s validity). A scan exchanges the token for a 5-minute signed ticket cookie so slow typists are not cut off.
+7. **QR token rotates every 2 minutes**, current and previous accepted (2-4 minute validity). A scan exchanges the token for a 5-minute signed ticket cookie so slow typists are not cut off. (Changed from 30 s at the user's request on 2026-12-16, because many users are not comfortable with technology and need a patient process. The cost: a relayed photo of the QR now works for up to 4 minutes instead of 60 s; the physical ID check is the backstop.)
 8. **After lock nobody can be added.** Unlock is allowed only before the first draw and is logged.
 9. **All user text is inserted with `textContent` only** (names are untrusted). Strip control and bidi characters. Strict CSP.
 10. **Everything must stay on free tiers.** No paid services, no third-party runtime dependencies in the deployed pages. SQLite-backed Durable Objects, WebSocket Hibernation API (`ctx.acceptWebSocket`), alarms only while registration is open.

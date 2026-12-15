@@ -5,7 +5,8 @@
 import { colorForDivision, textColorFor, TAU, finalRotation, rotationAt, normalizeAngle } from './wheel.js';
 
 export const BRAND = 'Wheel Of Who?';
-export const QR_ROTATE_MS = 30_000;
+/** Default QR rotation. The server reports the real interval with every code; this is only a fallback. Must equal the core's. */
+export const QR_ROTATE_MS = 120_000;
 
 export function parseEventId(pathname) {
   const m = /^\/s\/([A-Za-z0-9_-]{8,32})\/?$/.exec(pathname);
@@ -162,9 +163,19 @@ export function listedEntries(view) {
 export const shortHash = (hash, len = 8) => (typeof hash === 'string' ? hash.slice(0, len) : '');
 
 /** Countdown to the next QR rotation as a fraction left (1 = just rotated, 0 = about to rotate). */
-export function qrFractionLeft(issuedAt, serverNow) {
-  const left = 1 - (serverNow - issuedAt) / QR_ROTATE_MS;
+export function qrFractionLeft(issuedAt, serverNow, rotateMs = QR_ROTATE_MS) {
+  const left = 1 - (serverNow - issuedAt) / rotateMs;
   return Math.min(1, Math.max(0, left));
+}
+
+/** A duration in plain words for the room: "2 minutes", "90 seconds", "1 minute". */
+export function formatDuration(ms) {
+  const s = Math.round(ms / 1000);
+  if (s % 60 === 0) {
+    const m = s / 60;
+    return `${m} ${m === 1 ? 'minute' : 'minutes'}`;
+  }
+  return `${s} seconds`;
 }
 
 /** The URL a phone opens: the origin, the event, and the current token. */

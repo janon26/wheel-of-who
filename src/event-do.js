@@ -10,7 +10,6 @@
 
 import { DurableObject } from 'cloudflare:workers';
 import {
-  QR_TOKEN_TTL_MS,
   createEvent,
   draw,
   drawTiming,
@@ -26,8 +25,10 @@ import {
   removeEntry,
   resolve,
   rotateHostLink,
+  resolveRotateMs,
   rotateTokens,
   setDivisions,
+  tokenTtlFor,
   unlock,
 } from './core/state.js';
 import { makeRecord, shortHash, verifyChain } from './core/chain.js';
@@ -116,6 +117,9 @@ export class EventDO extends DurableObject {
   constructor(ctx, env) {
     super(ctx, env);
     this.sql = ctx.storage.sql;
+    // 2 minutes unless a test sets QR_ROTATE_MS (clamped to 5 s - 10 min); a scan stays valid for two rotations.
+    this.rotateMs = resolveRotateMs(env.QR_ROTATE_MS);
+    this.ttlMs = tokenTtlFor(this.rotateMs);
     this.loaded = false;
     this.purging = false;
     this.state = null; // core state, mirrored from SQLite
@@ -183,14 +187,14 @@ export class EventDO extends DurableObject {
 
   #mintToken(now) {
     const next = rotateTokens(this.tokens, randomToken(16), now);
-    this.ctx.storage.transactionSync(() => store.saveTokens(this.sql, next, QR_TOKEN_TTL_MS));
+    this.ctx.storage.transactionSync(() => store.saveTokens(this.sql, next, this.ttlMs));
     this.tokens = next;
-    const msg = JSON.stringify({ t: 'token', token: next.current.token, issuedAt: now, serverTime: now });
+    const msg = JSON.stringify({ t: 'token', token: next.current.token, issuedAt: now, rotateMs: this.rotateMs, serverTime: now });
     for (const ws of this.#liveSockets('screen')) this.#send(ws, msg);
   }
 
   async #reschedule(now) {
-    const at = nextAlarmAt(this.state, this.tokens, now);
+    const at = nextAlarmAt(this.state, this.tokens, now, this.rotateMs);
     const current = await this.ctx.storage.getAlarm();
     if (at == null) {
       if (current != null) await this.ctx.storage.deleteAlarm();
@@ -259,7 +263,7 @@ export class EventDO extends DurableObject {
       return {
         ...base,
         view: publicView(this.state, { revealPending: true }),
-        qr: live ? { token: this.tokens.current.token, issuedAt: this.tokens.current.issuedAt } : null,
+        qr: live ? { token: this.tokens.current.token, issuedAt: this.tokens.current.issuedAt, rotateMs: this.rotateMs } : null,
       };
     }
     return { ...base, view: phoneView(this.state, { deviceId: att.deviceId, now }) };
@@ -376,7 +380,7 @@ export class EventDO extends DurableObject {
     const l = this.limits.scanIp.hit(ip, now);
     if (!l.ok) return this.#rateLimited(l);
     if (this.state.phase !== 'REGISTRATION') return to('?e=closed');
-    if (!isTokenValid(this.tokens, url.searchParams.get('t'), now)) return to('?e=expired');
+    if (!isTokenValid(this.tokens, url.searchParams.get('t'), now, this.ttlMs)) return to('?e=expired');
 
     const secure = url.protocol === 'https:';
     const secret = this.env.MASTER_SECRET;

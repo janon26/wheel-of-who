@@ -159,6 +159,15 @@ describe('scanning and registering', () => {
     assert.equal((await registerAs(ev, c, 'Mark Ross', '00002991')).status, 401);
   });
 
+  test('without any override the QR code is set to change every 2 minutes (a scan valid for 2-4)', async () => {
+    const ev = await newEvent();
+    const state = (await ev.screen.get(`/api/${ev.id}/state?role=screen`)).json;
+    assert.equal(state.qr.rotateMs, 120_000);
+    // The token minted at creation is still accepted well past the old 60-second limit.
+    const p = client(w.base);
+    assert.equal((await p.get(`/j/${ev.id}?t=${state.qr.token}`)).headers.get('location'), `/j/${ev.id}`);
+  });
+
   test('a fresh scan gives a device cookie and a ticket; registration works', async () => {
     const ev = await newEvent();
     const p = await newPhone(ev);
