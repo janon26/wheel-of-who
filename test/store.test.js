@@ -255,3 +255,69 @@ describe('qr tokens', () => {
     assert.equal(store.loadTokens(sql), null);
   });
 });
+
+describe('hostile text cannot change the SQL', () => {
+  // Validation already rejects most of these. This goes around it on purpose,
+  // so the store is safe even if a future change lets odd text through.
+  const NASTY = [
+    "'); DROP TABLE entry;--",
+    "Robert'); DELETE FROM draw; --",
+    '" OR 1=1 --',
+    "x'; UPDATE event SET state='PURGED'; --",
+    "\\; SELECT * FROM sqlite_master; --",
+    '%_[]{}$?:@name',
+    'multi\nline\r\nwith\ttab',
+    'emoji \u{1F600} and ‮bidi‬',
+    'a'.repeat(5000),
+  ];
+
+  test('names, reasons, divisions, device ids and labels round-trip exactly and the tables survive', () => {
+    const sql = makeSql();
+    store.migrate(sql);
+    let state = createEvent({ id: 'evinject001', name: NASTY[0], now: 1 }).state;
+    state.divisions = [...NASTY.slice(0, 5)];
+    state.bannedDevices = [NASTY[1], NASTY[2]];
+    state.entries = NASTY.map((text, i) => ({
+      id: `e${i}`,
+      name: text,
+      label: text,
+      division: text,
+      empId: String(10000000 + i),
+      deviceId: `${text}${i}`,
+      createdAt: 5 + i,
+      slot: null,
+      status: i % 3 === 0 ? 'removed' : 'active',
+      removedReason: i % 3 === 0 ? text : null,
+    }));
+    state.draws = [
+      { n: 1, entryId: 'e1', name: NASTY[3], label: NASTY[3], division: NASTY[3], winnerIndex: 0, poolSize: 1, poolHash: NASTY[4], params: { u: 0.5, spins: 5, durationMs: 8000, note: NASTY[5] }, drawnAt: 9, resolution: 'no_show', reason: NASTY[6], resolvedAt: 10 },
+    ];
+    state.drawCount = 1;
+    store.saveState(sql, null, state);
+    assert.deepEqual(store.loadState(sql), state);
+
+    for (const [i, text] of NASTY.entries()) {
+      store.appendAudit(sql, makeRecord(store.lastAudit(sql), { ts: 100 + i, type: 'edited', payload: { text, note: NASTY[(i + 1) % NASTY.length] } }));
+    }
+    const log = store.loadAudit(sql);
+    assert.equal(log.length, NASTY.length);
+    assert.equal(verifyChain(log).ok, true);
+    assert.deepEqual(log.map((r) => r.payload.text), NASTY);
+
+    // Every table is still there with its rows, and the event is still in its real state.
+    const tables = sql.exec(`SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name`).toArray().map((r) => r.name);
+    for (const t of ['audit', 'device_ban', 'draw', 'entry', 'event']) assert.ok(tables.includes(t), `table ${t} is missing`);
+    assert.equal(sql.exec(`SELECT count(*) AS n FROM entry`).toArray()[0].n, NASTY.length);
+    assert.equal(sql.exec(`SELECT count(*) AS n FROM draw`).toArray()[0].n, 1);
+    assert.equal(store.loadState(sql).phase, 'REGISTRATION');
+  });
+
+  test('hostile tokens go through the token table safely too', () => {
+    const sql = makeSql();
+    store.migrate(sql);
+    const real = rotateTokens(null, 'A', 1);
+    store.saveTokens(sql, real, 60_000);
+    store.saveTokens(sql, rotateTokens(real, "'); DROP TABLE token;--", 2), 60_000);
+    assert.ok(store.loadTokens(sql));
+  });
+});

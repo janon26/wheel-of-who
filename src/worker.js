@@ -3,12 +3,13 @@
 // DO checks the secret links itself, because the link epoch lives in the DO.
 
 import { EventDO } from './event-do.js';
-import { deriveLinkToken, secretIsUsable } from './auth.js';
+import { NewGateDO } from './new-gate.js';
+import { MIN_CREATE_KEY, deriveLinkToken, secretIsUsable } from './auth.js';
 import { randomToken } from './core/rng.js';
 import { constantTimeEqual } from './core/validate.js';
-import { EVENT_ID_RE, BASE_HEADERS, CSP, escapeHtml, json, withSecurityHeaders } from './http.js';
+import { EVENT_ID_RE, BASE_HEADERS, CSP, escapeHtml, json, safeErrorText, withSecurityHeaders } from './http.js';
 
-export { EventDO };
+export { EventDO, NewGateDO };
 
 const PAGES = { h: '/host', s: '/screen', j: '/join' };
 const MAX_NEW_BODY = 4096;
@@ -22,36 +23,46 @@ function stubFor(env, eventId) {
 
 export default {
   async fetch(request, env) {
-    const url = new URL(request.url);
-    const path = url.pathname.replace(/\/+$/, '') || '/';
-
-    if (path === '/new') return handleNew(request, env, url);
-
-    let m;
-    // /h/<id>/<token> and /s/<id>/<token>: secret link, checked by the DO, which sets the cookie and redirects.
-    if ((m = path.match(/^\/([hs])\/([^/]+)\/([^/]+)$/))) {
-      if (!EVENT_ID_RE.test(m[2])) return notFound();
-      return stubFor(env, m[2]).fetch(request);
+    try {
+      return await route(request, env);
+    } catch (err) {
+      // Never show a visitor a raw platform error page, and never log anything that could hold personal data.
+      console.error('worker error:', safeErrorText(err));
+      return json({ ok: false, error: 'internal' }, 500);
     }
-    // /j/<id>?t=<qr>: a scan. Without t it is just the join page shell.
-    if ((m = path.match(/^\/j\/([^/]+)$/)) && url.searchParams.has('t')) {
-      if (!EVENT_ID_RE.test(m[1])) return notFound();
-      return stubFor(env, m[1]).fetch(request);
-    }
-    // Page shells carry no secrets. Data and actions are behind cookies on /api.
-    if ((m = path.match(/^\/([hsj])\/([^/]+)$/))) {
-      if (!EVENT_ID_RE.test(m[2])) return notFound();
-      return page(env, request, PAGES[m[1]]);
-    }
-    if ((m = path.match(/^\/api\/([^/]+)\/.+$/))) {
-      if (!EVENT_ID_RE.test(m[1])) return json({ ok: false, error: 'not_found' }, 404);
-      return stubFor(env, m[1]).fetch(request);
-    }
-
-    // Anything else is a plain static asset (wheel.js, qr.js, ui.css, ...).
-    return withSecurityHeaders(await env.ASSETS.fetch(request), { html: path.endsWith('.html') });
   },
 };
+
+async function route(request, env) {
+  const url = new URL(request.url);
+  const path = url.pathname.replace(/\/+$/, '') || '/';
+
+  if (path === '/new') return handleNew(request, env, url);
+
+  let m;
+  // /h/<id>/<token> and /s/<id>/<token>: secret link, checked by the DO, which sets the cookie and redirects.
+  if ((m = path.match(/^\/([hs])\/([^/]+)\/([^/]+)$/))) {
+    if (!EVENT_ID_RE.test(m[2])) return notFound();
+    return stubFor(env, m[2]).fetch(request);
+  }
+  // /j/<id>?t=<qr>: a scan. Without t it is just the join page shell.
+  if ((m = path.match(/^\/j\/([^/]+)$/)) && url.searchParams.has('t')) {
+    if (!EVENT_ID_RE.test(m[1])) return notFound();
+    return stubFor(env, m[1]).fetch(request);
+  }
+  // Page shells carry no secrets. Data and actions are behind cookies on /api.
+  if ((m = path.match(/^\/([hsj])\/([^/]+)$/))) {
+    if (!EVENT_ID_RE.test(m[2])) return notFound();
+    return page(env, request, PAGES[m[1]]);
+  }
+  if ((m = path.match(/^\/api\/([^/]+)\/.+$/))) {
+    if (!EVENT_ID_RE.test(m[1])) return json({ ok: false, error: 'not_found' }, 404);
+    return stubFor(env, m[1]).fetch(request);
+  }
+
+  // Anything else is a plain static asset (wheel.js, qr.js, ui.css, ...).
+  return withSecurityHeaders(await env.ASSETS.fetch(request), { html: path.endsWith('.html') });
+}
 
 const notFound = () => json({ ok: false, error: 'not_found' }, 404);
 
@@ -85,7 +96,7 @@ const linksPage = (name, hostUrl, screenUrl) => `<!doctype html>
 </main></body></html>`;
 
 async function handleNew(request, env, url) {
-  if (!secretIsUsable(env.MASTER_SECRET) || typeof env.CREATE_KEY !== 'string' || env.CREATE_KEY.length < 12) {
+  if (!secretIsUsable(env.MASTER_SECRET) || !secretIsUsable(env.CREATE_KEY, MIN_CREATE_KEY)) {
     return json({ ok: false, error: 'not_configured' }, 500);
   }
   if (request.method === 'GET') return html(newFormPage());
@@ -111,7 +122,17 @@ async function handleNew(request, env, url) {
     return json({ ok: false, error: 'invalid_body' }, 400);
   }
   const bearer = (request.headers.get('Authorization') ?? '').replace(/^Bearer\s+/i, '');
-  if (!constantTimeEqual(bearer || key, env.CREATE_KEY)) return json({ ok: false, error: 'unauthorized' }, 401);
+  // Slow down guessing: failed attempts are counted per visitor and overall (see new-gate.js).
+  const ip = request.headers.get('CF-Connecting-IP') ?? 'local';
+  const gate = env.GATE.get(env.GATE.idFromName('new'));
+  const allowed = await gate.check(ip);
+  if (!allowed.ok) {
+    return json({ ok: false, error: 'rate_limited' }, 429, { 'Retry-After': String(Math.max(1, Math.ceil(allowed.retryAfterMs / 1000))) });
+  }
+  if (!constantTimeEqual(bearer || key, env.CREATE_KEY)) {
+    await gate.recordFailure(ip);
+    return json({ ok: false, error: 'unauthorized' }, 401);
+  }
 
   const eventId = randomToken(9);
   const res = await stubFor(env, eventId).init({ eventId, name });

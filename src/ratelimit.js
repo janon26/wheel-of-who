@@ -24,6 +24,12 @@ export function createLimiter({ windowMs, max, maxKeys = 2000 }) {
       b.count++;
       return b.count <= max ? { ok: true, retryAfterMs: 0 } : { ok: false, retryAfterMs: b.start + windowMs - now };
     },
+    /** Is this key still under its limit? Does not count a hit (used to count only failures). */
+    peek(key, now) {
+      const b = buckets.get(key);
+      if (!b || now - b.start >= windowMs || b.count < max) return { ok: true, retryAfterMs: 0 };
+      return { ok: false, retryAfterMs: b.start + windowMs - now };
+    },
     size: () => buckets.size,
   };
 }

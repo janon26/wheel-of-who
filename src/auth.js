@@ -24,9 +24,13 @@ async function hmac(secret, message) {
   return b64url(new Uint8Array(await crypto.subtle.sign('HMAC', key, enc.encode(message))));
 }
 
-/** MASTER_SECRET must exist and be reasonably long, or nothing may be issued. */
-export function secretIsUsable(secret) {
-  return typeof secret === 'string' && secret.length >= 16;
+/** The shortest secrets we will run with. The setup instructions generate 48 random bytes (64 characters). */
+export const MIN_MASTER_SECRET = 32;
+export const MIN_CREATE_KEY = 24;
+
+/** A secret must exist and be long enough, or nothing may be issued. */
+export function secretIsUsable(secret, min = MIN_MASTER_SECRET) {
+  return typeof secret === 'string' && secret.length >= min;
 }
 
 export const LINK_ROLES = Object.freeze(['host', 'screen']);

@@ -13,10 +13,19 @@ compatibility_date = "2026-12-01"
 name = "EVENT"
 class_name = "EventDO"
 
+# A small object that slows down guessing of the create key at /new.
+[[durable_objects.bindings]]
+name = "GATE"
+class_name = "NewGateDO"
+
 # SQLite-backed Durable Objects are the only kind the free plan supports.
 [[migrations]]
 tag = "v1"
 new_sqlite_classes = ["EventDO"]
+
+[[migrations]]
+tag = "v2"
+new_sqlite_classes = ["NewGateDO"]
 
 # Static frontend (vanilla HTML/JS/canvas, no build step).
 # Only the secret-link and API routes go through the Worker first; plain

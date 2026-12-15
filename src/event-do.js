@@ -33,6 +33,7 @@ import {
 } from './core/state.js';
 import { makeRecord, shortHash, verifyChain } from './core/chain.js';
 import { MAX_BODY_BYTES } from './core/validate.js';
+import { drawsCsv, peopleCsv } from './core/export.js';
 import { randomToken } from './core/rng.js';
 import * as store from './store.js';
 import {
@@ -50,6 +51,7 @@ import {
   hostCookieName,
   json,
   originAllowed,
+  safeErrorText,
   parseCookies,
   screenCookieName,
   serializeCookie,
@@ -323,7 +325,7 @@ export class EventDO extends DurableObject {
       return await this.#route(request);
     } catch (err) {
       // Never log request bodies or entrant data, only the error kind.
-      console.error('event-do error:', err?.name, err?.message);
+      console.error('event-do error:', safeErrorText(err));
       return json({ ok: false, error: 'internal' }, 500);
     }
   }
@@ -554,6 +556,24 @@ export class EventDO extends DurableObject {
     if (!(await this.#hasLink(request, 'host'))) return this.#unauthorized(ip);
 
     if (cmd === 'export' && request.method === 'GET') {
+      const params = new URL(request.url).searchParams;
+      const format = params.get('format') ?? 'json';
+      if (format === 'csv') {
+        // A spreadsheet of the people, or of the draws. Employee IDs are written so leading zeros survive,
+        // and every untrusted text cell is made safe against formula injection (see core/export.js).
+        const sheet = params.get('sheet') ?? 'people';
+        if (sheet !== 'people' && sheet !== 'draws') return json({ ok: false, error: 'bad_sheet' }, 400);
+        const view = hostView(this.state);
+        const csv = sheet === 'people' ? peopleCsv(view) : drawsCsv(view);
+        return new Response(csv, {
+          headers: {
+            ...BASE_HEADERS,
+            'Content-Type': 'text/csv; charset=utf-8',
+            'Content-Disposition': `attachment; filename="wheel-of-who-${this.state.id}-${sheet}.csv"`,
+          },
+        });
+      }
+      if (format !== 'json') return json({ ok: false, error: 'bad_format' }, 400);
       const records = store.loadAudit(this.sql);
       const body = { exportedAt: Date.now(), event: hostView(this.state), audit: records, chain: verifyChain(records) };
       return json(body, 200, { 'Content-Disposition': `attachment; filename="wheel-of-who-${this.state.id}.json"` });
