@@ -445,7 +445,8 @@ describe('a full draw', () => {
     await button.dblclick(); // two clicks in a row
     await step(page, 'The wheel is spinning');
     assert.equal(spins, 1, 'a double click spins once');
-    assert.match(await notice(page).textContent(), /The wheel is spinning/);
+    // The step title follows the live message; the notice is set when the Spin request's reply arrives. Either can come first.
+    await page.locator('.notice-slot', { hasText: 'The wheel is spinning' }).waitFor({ timeout: 5000 });
 
     const hostSaw = page.locator('.check').waitFor().then(() => Date.now());
     const screenSaw = screen.waitForFunction(() => document.getElementById('wheel').dataset.state === 'done', null, { timeout: 25_000 }).then(() => Date.now());
@@ -807,6 +808,51 @@ describe('accessibility', () => {
     await dialog(page).waitFor();
     await page.keyboard.press('Escape');
     assert.equal(await page.evaluate(() => document.activeElement.textContent), 'Lock the list', 'focus returns to where it was');
+    await ctx.close();
+  });
+});
+
+describe('the page stays quiet', () => {
+  // A real bug found on a deployed site: opening "What has happened so far" made the page ask for the log again and
+  // again (about 9 times a second), which used up a quarter of the free daily request allowance in one test.
+  test('with the log open, the page asks for it once, then makes no requests while nothing happens', { timeout: 60_000 }, async () => {
+    const ev = await newEvent();
+    const { ctx, page, problems } = await openHost(ev);
+    const seen = [];
+    page.on('request', (r) => {
+      const u = new URL(r.url());
+      if (u.origin === w.base) seen.push(u.pathname.replace(ev.id, '<id>'));
+    });
+    await page.getByText('What has happened so far').click();
+    await page.locator('ul.activity li').first().waitFor();
+    await sleep(4000);
+    const audits = seen.filter((p) => p.endsWith('/audit'));
+    assert.equal(audits.length, 1, `the log was asked for ${audits.length} times in 4 s: ${JSON.stringify(seen.slice(0, 10))}`);
+    assert.ok(seen.length <= 2, `${seen.length} requests while idle with the log open: ${JSON.stringify(seen.slice(0, 10))}`);
+    assert.deepEqual(problems, []);
+    await ctx.close();
+  });
+
+  test('an open log still updates when something happens, without starting a loop', { timeout: 60_000 }, async () => {
+    const ev = await newEvent();
+    const { ctx, page } = await openHost(ev);
+    let audits = 0;
+    page.on('request', (r) => {
+      if (new URL(r.url()).pathname.endsWith('/audit')) audits++;
+    });
+    await page.getByText('What has happened so far').click();
+    await page.locator('ul.activity li').first().waitFor();
+    const before = await page.locator('ul.activity li').count();
+    await join(ev, 'Mark Ross', '00002991', 'OR');
+    await page.waitForFunction((n) => document.querySelectorAll('ul.activity li').length > n, before, { timeout: 10_000 });
+    await sleep(3000);
+    assert.ok(audits >= 2 && audits <= 3, `the log was fetched ${audits} times: once to open, once for the sign-up`);
+    // Closing and opening again asks again (a real change by the host), but only once each time.
+    await page.getByText('What has happened so far').click();
+    await sleep(500);
+    await page.getByText('What has happened so far').click();
+    await sleep(2500);
+    assert.ok(audits <= 5, `reopening should add one request, but the total is ${audits}`);
     await ctx.close();
   });
 });

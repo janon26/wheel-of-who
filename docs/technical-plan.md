@@ -163,7 +163,7 @@ As built (milestone 3), in `public/qr.js`, a dependency-free ES module used by t
 
 | Resource | Free limit | Our usage (50 people, 2h) |
 |---|---|---|
-| DO requests | 100,000/day | ~300-1,000 |
+| Worker and DO requests | 100,000/day | measured: about 7-12 per page load, then none while idle (sockets are not requests); a whole 3-phone event is about 60. For 50 phones plan on well under 1,000 |
 | DO duration | 13,000 GB-s/day | ~900 GB-s at worst (hibernation makes it far less) |
 | SQL storage | 5 GB total | a few KB |
 | SQL rows written | check the current limit (it is a daily cap on the free plan) | ~500-1,500: only changed rows are written (a registration is about 2-3 rows, a QR rotation 2) |
@@ -172,6 +172,7 @@ As built (milestone 3), in `public/qr.js`, a dependency-free ES module used by t
 - Incoming WebSocket messages are billed at a 20:1 ratio. Outgoing messages are free.
 - Going over a free limit makes operations fail with an error rather than bill you. We're far from every limit.
 - Verify these numbers again before the event, since Cloudflare changes them.
+- **Measure, don't assume.** `node scripts/probe-live.js https://<address>` opens a projector, a host (log panel open) and three phones against the deployed site and prints requests per page while idle (it needs the create key, typed at a hidden prompt, and deletes its own test event). Expect 0 requests and 1 socket per page. The dashboard's Workers & Pages overview shows "Requests today"; check it after a rehearsal. See the finding at the end of section 24.
 
 ## 12. Threat table
 
@@ -470,3 +471,7 @@ The join and projector pages now use `public/live.js` like the host console, ins
 - `test/store.test.js`: hostile strings that skip validation round-trip and the tables survive.
 - `test/export.test.js`, `test/fallback-draw.test.js`, and header, secret-length and error-text tests in `test/http.test.js` and `test/auth.test.js`.
 - `integration/hardening.it.js` (real Worker and Durable Object, 11 tests): headers on every kind of response, WebSocket origin check, the create-key throttle, weak-secret refusal, about 5,900 anonymous requests, 200 at `/new`, 100 phone bodies, 350 host commands, hostile WebSocket frames, and the at-rest check after a purge.
+
+### Found on the first real deployment: a request loop in the host's log panel
+
+A rehearsal on the deployed site used 23,530 of the 100,000 daily requests in about 45 minutes (8.7 a second, all `200`, all from the host's own network). Every local test had been quiet. Cause, in `public/host.js`: opening "What has happened so far" made `paintActivity` build a new `<details open>`; setting `open` fires a `toggle` event; the handler fetched the log again whenever the panel was open; the fetch repainted the panel. So the page asked for the log as fast as the network allowed (about 9 a second from Singapore, about 70 a second on localhost). Fix: the handler fetches only when the host really changes the panel from closed to open. Regression tests (`integration/host.it.js`, "the page stays quiet") count requests with the log open (one fetch, then none) and check the log still updates when something happens. Checked by putting the bug back (298 requests in 4 s). The probe now opens this panel too. Lesson: the tests checked what pages showed, not how often they talked to the server; the probe and these tests now do.

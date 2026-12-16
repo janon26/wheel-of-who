@@ -231,7 +231,8 @@ describe('hostile requests never break anything', () => {
     for (const cookie of ['', 'a', '=', ';;;', 'wow_h_x=y', `wow_d_${ev.id}=` + 'a'.repeat(8000), `wow_t_${ev.id}=a.b.c`, `wow_h_${ev.id}=` + 'é', `wow_d_${ev.id}=x.y; wow_d_${ev.id}=z.w`, '__proto__=1; constructor=2']) {
       const res = await anon.req('GET', `/api/${ev.id}/state?role=host`, { headers: { Cookie: cookie } });
       assertSane(res, `cookie ${cookie.slice(0, 30)}`);
-      assert.equal(res.status, 401, 'garbage cookies are never accepted');
+      // 401, or 429 once the failed-attempt limiter has already been tripped by the thousands of bad requests above.
+      assert.ok(res.status === 401 || res.status === 429, `garbage cookies are never accepted (got ${res.status})`);
       sent++;
     }
     assert.ok(sent > 1500, `only ${sent} requests were sent`);

@@ -34,6 +34,12 @@ This is a walk through what could go wrong, what stops it, which test proves it,
 | 6 | A `Permissions-Policy` entry (`interest-cohort`) that browsers no longer know produced console warnings. | The browser tests treat any console warning as a failure | Removed. | Every browser suite |
 | 7 | Three pages each carried their own copy of the reconnecting WebSocket code, so a fix in one would not reach the others. | Review | All three now use `public/live.js`. | The join, projector and host browser suites (the safety net from earlier milestones) |
 
+### Found on the first real deployment
+
+| # | Finding | Fix | Test |
+|---|---|---|---|
+| 11 | Opening the host's "What has happened so far" panel made the page request the log in a loop (about 9 a second), which would have used up the free daily request allowance (100,000) in about three hours with the panel left open, after which the site fails until the next day. Not a data leak, but an availability risk. Found by the real rehearsal, not by earlier tests. | The panel fetches only when the host opens it. | `integration/host.it.js` ("the page stays quiet"); `scripts/probe-live.js` against a deployed site |
+
 ### Found by the new attack tests (and fixed or explained)
 
 | # | What the test found | Outcome |
@@ -101,6 +107,7 @@ These need a real deployment and the milestone 8 rehearsal:
 - Real HTTPS behaviour of cookies (`Secure`, `HttpOnly`, `SameSite`) and of the `Strict-Transport-Security` header.
 - How the production runtime closes WebSockets (the local runtime differs in small ways, which is why host and projector sockets are checked against the link's epoch rather than relying on a close frame).
 - Whether `CF-Connecting-IP` behaves as expected for ~50 phones behind one venue network. The per-address registration limit is deliberately loose (300 a minute) for this reason, and the per-device limit is the strict one.
+- Whether anything else makes the pages chatty on real devices. `scripts/probe-live.js` measured 0 requests while idle on the real site, but only a rehearsal with real phones shows sleeping, waking and flaky networks.
 - The current Cloudflare free-tier limits, in particular the daily cap on SQLite rows written. Re-read Cloudflare's limits page before the event.
 - Scanning the QR code off a real projector with real phone cameras.
 

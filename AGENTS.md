@@ -32,7 +32,7 @@ src/store.js auth.js http.js ratelimit.js new-gate.js   SQLite layer, link/cooki
 src/core/            state.js rng.js labels.js chain.js validate.js export.js (pure, tested)
 public/              screen.html join.html host.html wheel.js qr.js ui.css
                      (plus screen.js, screen-logic.js, screen.css, join.js, join-logic.js, host.js, host-logic.js, host.css, live.js, dom.js)
-scripts/             qr-preview.js (try a QR), fallback-draw.js (offline draw from the host export)
+scripts/             qr-preview.js (try a QR), fallback-draw.js (offline draw from the host export), probe-live.js (traffic check of a deployed site)
 test/                node:test suites (unit, including the randomized model test)
 integration/         *.it.js: the real Worker and Durable Object, real browsers, fuzzing
 docs/                design-decisions.md technical-plan.md security-review.md
@@ -57,6 +57,7 @@ docs/                design-decisions.md technical-plan.md security-review.md
 - `npm run test:integration`: start the real Worker and Durable Object under `wrangler dev` and drive them over HTTP and WebSocket (a few minutes; includes a real-time QR rotation test, the fuzzing in `hardening.it.js`, and the real-browser tests of the join, projector and host pages, so it needs the Chromium download above; no secrets; set `WOW_SHOTS=<folder>` to save screenshots)
 - `npx playwright install chromium`: one-time download of the browser the page tests use (run it once after `npm install`; it is stored outside the repo)
 - `npm run fallback -- <export.json>`: the offline draw for when the network is down (plain Node, no network; keeps a hash-chained log next to the export; enforces no re-roll). See plan section 14. Exports and logs hold names and IDs and are git-ignored; never commit them
+- `node scripts/probe-live.js https://<address> [seconds]`: traffic probe for a deployed site. Creates a test event (create key typed at a hidden prompt, or `WOW_CREATE_KEY`), opens a projector, a host and three phones, reports requests per page while idle, then deletes the event. Run it after every deploy that touches `public/`
 - `npm audit`: there are no runtime dependencies, so this only covers dev tools
 - `npm run qr -- "text"`: print a QR code in the terminal to try with a real phone camera (no argument: a sample joining URL)
 - `npx wrangler dev`: local dev server (copy `.dev.vars.example` to `.dev.vars` and fill in long random values first)

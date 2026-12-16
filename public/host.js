@@ -580,8 +580,11 @@ function paintActivity(force = false) {
   const details = h('details', { class: 'more' }, h('summary', { text: 'What has happened so far' }));
   if (activityOpen) details.open = true;
   details.addEventListener('toggle', () => {
+    // Re-opening the panel while repainting it (details.open = true above) fires this event too. Only a real
+    // change by the host may fetch: otherwise each fetch repaints, which fires the event, which fetches again.
+    const wasOpen = activityOpen;
     activityOpen = details.open;
-    if (activityOpen) refreshAudit();
+    if (activityOpen && !wasOpen) refreshAudit();
   });
   if (audit) {
     details.append(
